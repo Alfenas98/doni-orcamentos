@@ -17,6 +17,12 @@ try:
 except ImportError:
     XLSX_OK = False
 
+try:
+    from PIL import Image, ImageTk
+    PIL_OK = True
+except ImportError:
+    PIL_OK = False
+
 # Quando empacotado pelo PyInstaller, salva dados em Documentos do usuário
 if getattr(sys, 'frozen', False):
     BASE_DIR = Path.home() / "Documents" / "DoniOrcamentos"
@@ -25,6 +31,12 @@ else:
 DATA_DIR    = BASE_DIR / "data"
 CLIENTS_DIR = DATA_DIR / "clientes"
 DB_PATH     = DATA_DIR / "orcamentos.db"
+
+# Diretório de assets (funciona em dev e empacotado pelo PyInstaller)
+if getattr(sys, 'frozen', False):
+    _ASSET_DIR = Path(sys.executable).parent
+else:
+    _ASSET_DIR = Path(__file__).parent
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -44,7 +56,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS clientes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             nome TEXT NOT NULL UNIQUE,
-            contato TEXT, telefone TEXT, endereco TEXT
+            contato TEXT, telefone TEXT, endereco TEXT, cnpj_cpf TEXT
         );
         CREATE TABLE IF NOT EXISTS orcamentos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,6 +96,10 @@ def init_db():
         """)
         try:
             c.execute("ALTER TABLE orcamentos ADD COLUMN garantia TEXT DEFAULT '90 DIAS'")
+        except Exception:
+            pass
+        try:
+            c.execute("ALTER TABLE clientes ADD COLUMN cnpj_cpf TEXT")
         except Exception:
             pass
 
@@ -149,7 +165,7 @@ def gerar_excel(orc_id):
         return None
 
     with get_db() as c:
-        orc  = c.execute("""SELECT o.*,cl.nome as cnome,cl.telefone as ctel
+        orc  = c.execute("""SELECT o.*,cl.nome as cnome,cl.telefone as ctel,cl.cnpj_cpf as ccnpj
                             FROM orcamentos o JOIN clientes cl ON cl.id=o.cliente_id
                             WHERE o.id=?""", (orc_id,)).fetchone()
         if not orc: return None
@@ -213,6 +229,9 @@ def gerar_excel(orc_id):
 
     cell('D7', f'Orc.No "{orc["numero"]}"', bf10)
     cell('E7', f'OS. "{orc["os_numero"] or ""}"', nf)
+    if orc['ccnpj']:
+        cell('D8', 'CNPJ/CPF:', bf10)
+        cell('E8', orc['ccnpj'], nf)
 
     for col,txt in [('D','(Opcional)'),('E','(Opcional)'),('F','(Obrigatorio)'),
                     ('G','(Obrigatorio)'),('H','(Obrigatorio)'),('I','(Obrigatorio)'),
@@ -302,7 +321,7 @@ def gerar_pdf(orc_id):
         return gerar_pdf(orc_id)
 
     with get_db() as c:
-        orc      = c.execute("""SELECT o.*, cl.nome as cnome
+        orc      = c.execute("""SELECT o.*, cl.nome as cnome, cl.cnpj_cpf as ccnpj
                                 FROM orcamentos o JOIN clientes cl ON cl.id=o.cliente_id
                                 WHERE o.id=?""", (orc_id,)).fetchone()
         if not orc: return None
@@ -315,14 +334,14 @@ def gerar_pdf(orc_id):
     data_safe  = orc['data'].replace('/', '-')
     path       = client_dir / f"Orcamento_{orc['numero']:04d}_{data_safe}.pdf"
 
-    NAVY   = colors.HexColor('#0d2b55')
+    NAVY   = colors.HexColor('#1a1a1a')   # P&B: era azul marinho
     BLK    = colors.HexColor('#1a1a1a')
     LGREY  = colors.HexColor('#e0e0e0')
     MGREY  = colors.HexColor('#bdbdbd')
     DGREY  = colors.HexColor('#757575')
-    BGCELL = colors.HexColor('#f8fafc')
+    BGCELL = colors.HexColor('#f7f7f7')   # P&B: era azul claríssimo
     WHITE  = colors.white
-    ROW2   = colors.HexColor('#f0f6fb')
+    ROW2   = colors.HexColor('#f0f0f0')   # P&B: era azul claro nas linhas
     PAGE_W = 273*mm
 
     def ps(size=9, bold=False, italic=False, color=colors.black,
@@ -399,15 +418,21 @@ def gerar_pdf(orc_id):
         ('LINEBEFORE',   (1,0),(2,-1),  0.5, MGREY),
     ]
 
-    client_tbl = Table([
+    _cr = [
         [P('CLIENTE',       bold=True, size=7, color=DGREY),
          P('O.S. No.',      bold=True, size=7, color=DGREY),
          P('No. ORCAMENTO', bold=True, size=7, color=DGREY)],
         [P(orc['cnome'].upper(), bold=True, size=10),
          P(str(orc['os_numero'] or '-'), size=9),
          P(f'{orc["numero"]:04d}', bold=True, size=10)],
-    ], colWidths=[161*mm, 56*mm, 56*mm])
-    client_tbl.setStyle(TableStyle(_base))
+    ]
+    _cstyle = list(_base)
+    if orc['ccnpj']:
+        _cr.append([P(f'CNPJ/CPF: {orc["ccnpj"]}', size=8, color=DGREY),
+                    P('', size=8), P('', size=8)])
+        _cstyle.append(('SPAN', (0, 2), (2, 2)))
+    client_tbl = Table(_cr, colWidths=[161*mm, 56*mm, 56*mm])
+    client_tbl.setStyle(TableStyle(_cstyle))
     story.append(client_tbl)
     story.append(Spacer(1, 1.5*mm))
 
@@ -599,8 +624,13 @@ def gerar_pdf(orc_id):
 # UI
 # ══════════════════════════════════════════════════════════════════════════════
 
-STYLE_HDR  = {'bg': '#1a1a2e', 'fg': 'white', 'font': ('Arial', 15, 'bold')}
-STYLE_BG   = '#f4f4f4'
+CLR_NAVY   = '#0d2b55'   # header / section title
+CLR_BLUE   = '#1565C0'   # table headers / logo / accent
+CLR_LBLUE  = '#1976D2'   # hover / lighter accent
+CLR_BORDER = '#c8d6e5'   # borders / separators
+
+STYLE_HDR  = {'bg': CLR_NAVY, 'fg': 'white', 'font': ('Arial', 15, 'bold')}
+STYLE_BG   = '#eef2f7'   # page background (light blue-grey)
 STYLE_CARD = '#ffffff'
 
 # Colunas das tabelas: (chave, rotulo, largura_px)
@@ -630,16 +660,99 @@ class App(tk.Tk):
         self.minsize(1100, 650)
         self.configure(bg=STYLE_BG)
         ensure_dirs(); init_db()
+        self._setup_style()
+        try:
+            self.iconbitmap(str(_ASSET_DIR / 'doni_icon.ico'))
+        except Exception:
+            pass
         self._build(); self._refresh_list()
+
+    def _setup_style(self):
+        st = ttk.Style(self)
+        try:
+            st.theme_use('clam')
+        except Exception:
+            pass
+        # Notebook
+        st.configure('TNotebook', background=CLR_NAVY, borderwidth=0,
+                     tabmargins=[2, 0, 0, 0])
+        st.configure('TNotebook.Tab',
+                     background='#1a3a6e', foreground='white',
+                     font=('Arial', 9, 'bold'), padding=[14, 7], borderwidth=0)
+        st.map('TNotebook.Tab',
+               background=[('selected', STYLE_BG), ('active', '#2a4a8e')],
+               foreground=[('selected', CLR_NAVY), ('active', 'white')])
+        # Buttons
+        st.configure('TButton',
+                     background='#dde6f0', foreground='#1a2744',
+                     font=('Arial', 9), padding=[8, 4],
+                     borderwidth=1, relief='flat')
+        st.map('TButton',
+               background=[('active', '#c5d5e8'), ('pressed', '#b0c4dc')])
+        # Entry / Combobox
+        st.configure('TEntry', fieldbackground='white')
+        st.configure('TCombobox', fieldbackground='white')
+        # LabelFrame
+        st.configure('TLabelframe', background=STYLE_BG,
+                     bordercolor=CLR_BORDER, relief='groove')
+        st.configure('TLabelframe.Label', background=STYLE_BG,
+                     foreground=CLR_NAVY, font=('Arial', 9, 'bold'))
+        # Treeview
+        st.configure('Treeview',
+                     background='white', fieldbackground='white',
+                     rowheight=25, font=('Arial', 9))
+        st.configure('Treeview.Heading',
+                     background=CLR_BLUE, foreground='white',
+                     font=('Arial', 9, 'bold'), relief='flat', borderwidth=0)
+        st.map('Treeview.Heading',
+               background=[('active', CLR_LBLUE)],
+               relief=[('active', 'flat')])
+        st.map('Treeview',
+               background=[('selected', '#bbdefb')],
+               foreground=[('selected', CLR_NAVY)])
+        # Scrollbar
+        st.configure('Vertical.TScrollbar', background=CLR_BORDER,
+                     troughcolor=STYLE_BG, arrowsize=12, borderwidth=0)
+        st.configure('Horizontal.TScrollbar', background=CLR_BORDER,
+                     troughcolor=STYLE_BG, arrowsize=12, borderwidth=0)
 
     # ── layout raiz ──────────────────────────────────────────────────────────
 
     def _build(self):
-        hdr = tk.Frame(self, bg='#1a1a2e', height=55)
+        # Header bar
+        hdr = tk.Frame(self, bg=CLR_NAVY, height=64)
         hdr.pack(fill='x')
         hdr.pack_propagate(False)
-        tk.Label(hdr, text="DONI RADIADORES  -  Gerador de Orcamentos",
-                 **STYLE_HDR).pack(side='left', padx=20, pady=12)
+
+        # Logo — doni_logo.png se disponivel, senao bloco "D" como fallback
+        _logo_loaded = False
+        if PIL_OK:
+            try:
+                _img = Image.open(str(_ASSET_DIR / 'doni_logo.png')).resize(
+                    (52, 52), Image.LANCZOS)
+                self._logo_photo = ImageTk.PhotoImage(_img)
+                tk.Label(hdr, image=self._logo_photo, bg=CLR_NAVY,
+                         borderwidth=0).pack(side='left', padx=(10, 0), pady=6)
+                _logo_loaded = True
+            except Exception:
+                pass
+        if not _logo_loaded:
+            logo = tk.Frame(hdr, bg=CLR_BLUE, width=52, height=52)
+            logo.pack(side='left', padx=(10, 0), pady=6)
+            logo.pack_propagate(False)
+            tk.Label(logo, text="D", bg=CLR_BLUE, fg='white',
+                     font=('Arial', 24, 'bold')).pack(expand=True, fill='both')
+
+        # Company name + subtitle
+        info = tk.Frame(hdr, bg=CLR_NAVY)
+        info.pack(side='left', padx=12)
+        tk.Label(info, text="DONI RADIADORES", bg=CLR_NAVY, fg='white',
+                 font=('Arial', 16, 'bold')).pack(anchor='w')
+        tk.Label(info, text="Gerador de Orcamentos", bg=CLR_NAVY, fg='#90caf9',
+                 font=('Arial', 9)).pack(anchor='w')
+
+        # Accent line under header
+        tk.Frame(self, bg=CLR_BLUE, height=3).pack(fill='x')
 
         nb = ttk.Notebook(self)
         nb.pack(fill='both', expand=True, padx=8, pady=8)
@@ -719,25 +832,25 @@ class App(tk.Tk):
 
         def abtn(txt, cmd, color=None, pady=2):
             b = tk.Button(bp, text=txt, font=('Arial',9), relief='flat',
-                          bg=color or '#e0e0e0', activebackground='#c8c8c8',
+                          bg=color or '#dde6f0', activebackground='#c5d5e8',
                           cursor='hand2', anchor='w', padx=8, command=cmd)
             b.pack(fill='x', pady=pady, ipady=5)
             return b
 
-        abtn("+ Novo Orcamento",   self._new_budget,    '#1a6e1a').config(fg='white', activeforeground='white')
-        tk.Frame(bp, bg='#cccccc', height=1).pack(fill='x', pady=6)
+        abtn("+ Novo Orcamento",   self._new_budget,    CLR_BLUE).config(fg='white', activeforeground='white', activebackground=CLR_LBLUE)
+        tk.Frame(bp, bg=CLR_BORDER, height=1).pack(fill='x', pady=6)
         abtn("  Editar",           self._edit_budget)
         abtn("  Duplicar",         self._duplicate_budget)
         abtn("  Gerar Excel",      self._gen_excel)
         abtn("  Abrir Excel",      self._open_excel)
         abtn("  Gerar PDF",        self._gen_pdf)
         abtn("  Abrir PDF",        self._open_pdf)
-        tk.Frame(bp, bg='#cccccc', height=1).pack(fill='x', pady=6)
+        tk.Frame(bp, bg=CLR_BORDER, height=1).pack(fill='x', pady=6)
         abtn("  Marcar Pendente",  lambda: self._set_status('Pendente'))
-        abtn("  Marcar A Receber", lambda: self._set_status('A Receber'), '#b7770d').config(fg='white', activeforeground='white')
-        abtn("  Marcar Recebido",  lambda: self._set_status('Recebido'), '#1a6e1a').config(fg='white', activeforeground='white')
-        tk.Frame(bp, bg='#cccccc', height=1).pack(fill='x', pady=6)
-        abtn("  Excluir",          self._delete_budget, '#c0392b').config(fg='white', activeforeground='white')
+        abtn("  Marcar A Receber", lambda: self._set_status('A Receber'), '#e65100').config(fg='white', activeforeground='white')
+        abtn("  Marcar Recebido",  lambda: self._set_status('Recebido'), '#1b5e20').config(fg='white', activeforeground='white')
+        tk.Frame(bp, bg=CLR_BORDER, height=1).pack(fill='x', pady=6)
+        abtn("  Excluir",          self._delete_budget, '#c62828').config(fg='white', activeforeground='white')
 
         # treeview + scrollbars
         tree_frame = tk.Frame(main, bg=STYLE_BG)
@@ -1073,9 +1186,9 @@ class App(tk.Tk):
             self._pecas_table.columnconfigure(i, minsize=px, weight=0)
 
         for i, (_, label, _) in enumerate(PECAS_COLS):
-            cell = tk.Frame(self._pecas_table, bg='#263238')
+            cell = tk.Frame(self._pecas_table, bg=CLR_BLUE)
             cell.grid(row=0, column=i, sticky='ew', padx=1, pady=(0,2))
-            tk.Label(cell, text=label, bg='#263238', fg='white',
+            tk.Label(cell, text=label, bg=CLR_BLUE, fg='white',
                      font=('Arial',8,'bold'), anchor='w').pack(padx=5, pady=3)
 
         self._pecas_rows     = []
@@ -1127,9 +1240,9 @@ class App(tk.Tk):
             self._serv_table.columnconfigure(i, minsize=px, weight=0)
 
         for i, (_, label, _) in enumerate(SERV_COLS):
-            cell = tk.Frame(self._serv_table, bg='#263238')
+            cell = tk.Frame(self._serv_table, bg=CLR_BLUE)
             cell.grid(row=0, column=i, sticky='ew', padx=1, pady=(0,2))
-            tk.Label(cell, text=label, bg='#263238', fg='white',
+            tk.Label(cell, text=label, bg=CLR_BLUE, fg='white',
                      font=('Arial',8,'bold'), anchor='w').pack(padx=5, pady=3)
 
         self._serv_rows     = []
@@ -1422,10 +1535,13 @@ class App(tk.Tk):
         r2 = crow()
         tk.Label(r2, text="Telefone:", bg=STYLE_BG, width=12, anchor='w').pack(side='left')
         self.cl_tel = tk.StringVar()
-        ttk.Entry(r2, textvariable=self.cl_tel, width=20).pack(side='left', padx=4)
+        ttk.Entry(r2, textvariable=self.cl_tel, width=16).pack(side='left', padx=4)
+        tk.Label(r2, text="CNPJ/CPF:", bg=STYLE_BG).pack(side='left', padx=(10,2))
+        self.cl_cnpj = tk.StringVar()
+        ttk.Entry(r2, textvariable=self.cl_cnpj, width=22).pack(side='left', padx=4)
         tk.Label(r2, text="Endereco:", bg=STYLE_BG).pack(side='left', padx=(10,2))
         self.cl_end = tk.StringVar()
-        ttk.Entry(r2, textvariable=self.cl_end, width=52).pack(side='left', padx=4)
+        ttk.Entry(r2, textvariable=self.cl_end, width=40).pack(side='left', padx=4)
 
         rbf = crow()
         self._cl_save_btn = ttk.Button(rbf, text="Salvar Cliente", command=self._save_client)
@@ -1433,10 +1549,10 @@ class App(tk.Tk):
         ttk.Button(rbf, text="Limpar / Cancelar", command=self._clear_client).pack(side='left')
 
         # lista
-        cols = ('id','nome','contato','telefone','qtd')
+        cols = ('id','nome','cnpj_cpf','contato','telefone','qtd')
         self._tree_cl = ttk.Treeview(t, columns=cols, show='headings')
-        for cid,txt,w in [('id','ID',55),('nome','Nome',320),('contato','Contato',200),
-                           ('telefone','Telefone',140),('qtd','Orcamentos',100)]:
+        for cid,txt,w in [('id','ID',50),('nome','Nome',220),('cnpj_cpf','CNPJ/CPF',140),
+                           ('contato','Contato',160),('telefone','Telefone',110),('qtd','Orcamentos',90)]:
             self._tree_cl.heading(cid, text=txt)
             self._tree_cl.column(cid, width=w, anchor='center' if cid in ('id','qtd') else 'w')
 
@@ -1460,15 +1576,16 @@ class App(tk.Tk):
         try:
             with get_db() as c:
                 if self._cl_edit_id:
-                    c.execute("UPDATE clientes SET nome=?,contato=?,telefone=?,endereco=? WHERE id=?",
+                    c.execute("UPDATE clientes SET nome=?,contato=?,telefone=?,endereco=?,cnpj_cpf=? WHERE id=?",
                               (nome, self.cl_contato.get().strip(),
                                self.cl_tel.get().strip(), self.cl_end.get().strip(),
-                               self._cl_edit_id))
+                               self.cl_cnpj.get().strip(), self._cl_edit_id))
                     messagebox.showinfo("Salvo", f"Cliente '{nome}' atualizado.")
                 else:
-                    c.execute("INSERT INTO clientes (nome,contato,telefone,endereco) VALUES (?,?,?,?)",
+                    c.execute("INSERT INTO clientes (nome,contato,telefone,endereco,cnpj_cpf) VALUES (?,?,?,?,?)",
                               (nome, self.cl_contato.get().strip(),
-                               self.cl_tel.get().strip(), self.cl_end.get().strip()))
+                               self.cl_tel.get().strip(), self.cl_end.get().strip(),
+                               self.cl_cnpj.get().strip()))
                     messagebox.showinfo("Salvo", f"Cliente '{nome}' cadastrado.")
             self._clear_client()
             self._refresh_clients_list()
@@ -1486,6 +1603,7 @@ class App(tk.Tk):
         self.cl_nome.set(r['nome']    or '')
         self.cl_contato.set(r['contato'] or '')
         self.cl_tel.set(r['telefone'] or '')
+        self.cl_cnpj.set(r['cnpj_cpf'] or '')
         self.cl_end.set(r['endereco'] or '')
         self._cl_edit_lbl.config(text=f"Editando: {r['nome']}")
         self._cl_save_btn.config(text="Atualizar Cliente")
@@ -1493,7 +1611,7 @@ class App(tk.Tk):
     def _clear_client(self):
         self._cl_edit_id = None
         self.cl_nome.set(''); self.cl_contato.set('')
-        self.cl_tel.set('');  self.cl_end.set('')
+        self.cl_tel.set('');  self.cl_cnpj.set('');  self.cl_end.set('')
         self._cl_edit_lbl.config(text="")
         self._cl_save_btn.config(text="Salvar Cliente")
 
@@ -1519,11 +1637,11 @@ class App(tk.Tk):
     def _refresh_clients_list(self):
         for i in self._tree_cl.get_children(): self._tree_cl.delete(i)
         with get_db() as c:
-            rows = c.execute("""SELECT c.id,c.nome,c.contato,c.telefone,COUNT(o.id)
+            rows = c.execute("""SELECT c.id,c.nome,c.cnpj_cpf,c.contato,c.telefone,COUNT(o.id)
                                 FROM clientes c LEFT JOIN orcamentos o ON o.cliente_id=c.id
                                 GROUP BY c.id ORDER BY c.nome""").fetchall()
         for r in rows:
-            self._tree_cl.insert('','end', values=(r[0],r[1],r[2] or '-',r[3] or '-',r[4]))
+            self._tree_cl.insert('','end', values=(r[0],r[1],r[2] or '-',r[3] or '-',r[4] or '-',r[5]))
 
     def _refresh_client_combo(self):
         with get_db() as c:
@@ -1533,33 +1651,37 @@ class App(tk.Tk):
     def _dlg_add_client(self):
         dlg = tk.Toplevel(self)
         dlg.title("Novo Cliente")
-        dlg.geometry("380x130")
+        dlg.geometry("500x165")
         dlg.transient(self); dlg.grab_set()
 
-        tk.Label(dlg, text="Nome: *").grid(row=0,column=0,padx=10,pady=10,sticky='w')
+        tk.Label(dlg, text="Nome: *").grid(row=0, column=0, padx=10, pady=10, sticky='w')
         nv = tk.StringVar()
-        ttk.Entry(dlg, textvariable=nv, width=32).grid(row=0,column=1,padx=8)
+        ttk.Entry(dlg, textvariable=nv, width=38).grid(row=0, column=1, columnspan=3, padx=8, sticky='w')
 
-        tk.Label(dlg, text="Telefone:").grid(row=1,column=0,padx=10,sticky='w')
+        tk.Label(dlg, text="Telefone:").grid(row=1, column=0, padx=10, sticky='w')
         tv = tk.StringVar()
-        ttk.Entry(dlg, textvariable=tv, width=20).grid(row=1,column=1,sticky='w',padx=8)
+        ttk.Entry(dlg, textvariable=tv, width=16).grid(row=1, column=1, sticky='w', padx=(8, 4))
+
+        tk.Label(dlg, text="CNPJ/CPF:").grid(row=1, column=2, padx=(8, 2), sticky='w')
+        cv = tk.StringVar()
+        ttk.Entry(dlg, textvariable=cv, width=22).grid(row=1, column=3, sticky='w', padx=4)
 
         def _save():
             nome = nv.get().strip()
             if not nome:
-                messagebox.showerror("Erro","Nome obrigatorio.", parent=dlg); return
+                messagebox.showerror("Erro", "Nome obrigatorio.", parent=dlg); return
             try:
                 with get_db() as c:
-                    c.execute("INSERT INTO clientes (nome,telefone) VALUES (?,?)",
-                              (nome, tv.get().strip()))
+                    c.execute("INSERT INTO clientes (nome,telefone,cnpj_cpf) VALUES (?,?,?)",
+                              (nome, tv.get().strip(), cv.get().strip()))
                 self._refresh_client_combo()
                 self._refresh_clients_list()
                 self.fv_cliente.set(nome)
                 dlg.destroy()
             except sqlite3.IntegrityError:
-                messagebox.showerror("Erro",f"Cliente '{nome}' ja existe.", parent=dlg)
+                messagebox.showerror("Erro", f"Cliente '{nome}' ja existe.", parent=dlg)
 
-        ttk.Button(dlg, text="Salvar", command=_save).grid(row=2,column=1,pady=10,sticky='e',padx=8)
+        ttk.Button(dlg, text="Salvar", command=_save).grid(row=2, column=3, pady=10, sticky='e', padx=8)
 
     # ─────────────────────────────────────────────────────────────────────────
     # TAB 4 — painel financeiro
@@ -1569,10 +1691,10 @@ class App(tk.Tk):
         t = self._tab_dash
 
         # ── Cabeçalho ────────────────────────────────────────────────────────
-        hf = tk.Frame(t, bg='#1a1a2e', height=40)
+        hf = tk.Frame(t, bg=CLR_NAVY, height=40)
         hf.pack(fill='x')
         hf.pack_propagate(False)
-        tk.Label(hf, text="Painel Financeiro", bg='#1a1a2e', fg='white',
+        tk.Label(hf, text="Painel Financeiro", bg=CLR_NAVY, fg='white',
                  font=('Arial',12,'bold')).pack(side='left', padx=15, pady=8)
         ttk.Button(hf, text="↻ Atualizar", command=self._refresh_dash).pack(side='right', padx=10, pady=6)
 
