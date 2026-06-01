@@ -289,7 +289,7 @@ def gerar_excel(orc_id):
 
 def gerar_pdf(orc_id):
     try:
-        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.pagesizes import A4, landscape
         from reportlab.lib import colors
         from reportlab.platypus import (SimpleDocTemplate, Table, TableStyle,
                                         Paragraph, Spacer, HRFlowable)
@@ -323,7 +323,7 @@ def gerar_pdf(orc_id):
     BGCELL = colors.HexColor('#f8fafc')
     WHITE  = colors.white
     ROW2   = colors.HexColor('#f0f6fb')
-    PAGE_W = 186*mm
+    PAGE_W = 273*mm
 
     def ps(size=9, bold=False, italic=False, color=colors.black,
            align=TA_LEFT, leading=None):
@@ -351,7 +351,7 @@ def gerar_pdf(orc_id):
         [Spacer(1, 2*mm)],
         [P('Jaboticabal - SP          Tel: (16) 3203-2183', size=8)],
     ]
-    comp_tbl = Table(comp_rows, colWidths=[126*mm])
+    comp_tbl = Table(comp_rows, colWidths=[213*mm])
     comp_tbl.setStyle(TableStyle([
         ('VALIGN',       (0,0),(-1,-1), 'TOP'),
         ('TOPPADDING',   (0,0),(-1,-1), 1),
@@ -375,7 +375,7 @@ def gerar_pdf(orc_id):
         ('RIGHTPADDING', (0,0),(-1,-1), 4),
     ]))
 
-    header_tbl = Table([[comp_tbl, id_tbl]], colWidths=[126*mm, 60*mm])
+    header_tbl = Table([[comp_tbl, id_tbl]], colWidths=[213*mm, 60*mm])
     header_tbl.setStyle(TableStyle([
         ('VALIGN',       (0,0),(-1,-1), 'MIDDLE'),
         ('TOPPADDING',   (0,0),(-1,-1), 0),
@@ -406,7 +406,7 @@ def gerar_pdf(orc_id):
         [P(orc['cnome'].upper(), bold=True, size=10),
          P(str(orc['os_numero'] or '-'), size=9),
          P(f'{orc["numero"]:04d}', bold=True, size=10)],
-    ], colWidths=[110*mm, 38*mm, 38*mm])
+    ], colWidths=[161*mm, 56*mm, 56*mm])
     client_tbl.setStyle(TableStyle(_base))
     story.append(client_tbl)
     story.append(Spacer(1, 1.5*mm))
@@ -420,7 +420,7 @@ def gerar_pdf(orc_id):
          P(str(orc['prazo_entrega'] or '-'), size=9),
          P(str(orc['frete']         or '-'), size=9),
          P(str(orc['garantia']      or '-'), size=9)],
-    ], colWidths=[46*mm, 46*mm, 47*mm, 47*mm])
+    ], colWidths=[68*mm, 68*mm, 69*mm, 68*mm])
     cond_tbl.setStyle(TableStyle(_base + [('LINEBEFORE', (3,0),(3,-1), 0.5, MGREY)]))
     story.append(cond_tbl)
     story.append(Spacer(1, 5*mm))
@@ -438,7 +438,7 @@ def gerar_pdf(orc_id):
     tit_p.setStyle(_sec_style)
     story.append(tit_p)
 
-    CW_P = [18*mm, 28*mm, 70*mm, 12*mm, 18*mm, 12*mm, 16*mm, 12*mm]
+    CW_P = [26*mm, 41*mm, 103*mm, 18*mm, 26*mm, 18*mm, 24*mm, 17*mm]
 
     hdrs_p = [
         ('Frota', TA_LEFT), ('Cod. Fabricante', TA_LEFT),
@@ -497,7 +497,7 @@ def gerar_pdf(orc_id):
     tit_s.setStyle(_sec_style)
     story.append(tit_s)
 
-    CW_S = [107*mm, 14*mm, 16*mm, 25*mm, 24*mm]
+    CW_S = [157*mm, 21*mm, 23*mm, 37*mm, 35*mm]
 
     hdrs_s = [
         ('Descricao do Servico', TA_LEFT), ('Unid.', TA_CENTER),
@@ -588,7 +588,7 @@ def gerar_pdf(orc_id):
         size=7, italic=True, color=DGREY, align=TA_CENTER
     ))
 
-    doc = SimpleDocTemplate(str(path), pagesize=A4,
+    doc = SimpleDocTemplate(str(path), pagesize=landscape(A4),
                             leftMargin=12*mm, rightMargin=12*mm,
                             topMargin=10*mm, bottomMargin=10*mm)
     doc.build(story)
