@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# PyInstaller — artefatos de build e distribuicao
+build/
+dist/
+*.spec
+
+# Dados reais de clientes (banco SQLite + arquivos de orcamento)
+# NUNCA versionar dados de clientes
+DoniOrcamentos/
+
+# Instalador compilado (gerado pelo Inno Setup)
+installer_output/
+
+# Claude Code (dados internos da ferramenta)
+.claude/
