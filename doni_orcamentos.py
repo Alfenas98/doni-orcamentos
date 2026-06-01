@@ -33,8 +33,9 @@ CLIENTS_DIR = DATA_DIR / "clientes"
 DB_PATH     = DATA_DIR / "orcamentos.db"
 
 # Diretório de assets (funciona em dev e empacotado pelo PyInstaller)
+# PyInstaller 6.x coloca datas em sys._MEIPASS (_internal/) em onedir e onefile
 if getattr(sys, 'frozen', False):
-    _ASSET_DIR = Path(sys.executable).parent
+    _ASSET_DIR = Path(sys._MEIPASS)
 else:
     _ASSET_DIR = Path(__file__).parent
 
@@ -56,7 +57,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS clientes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             nome TEXT NOT NULL UNIQUE,
-            contato TEXT, telefone TEXT, endereco TEXT, cnpj_cpf TEXT
+            contato TEXT, telefone TEXT, endereco TEXT, cnpj TEXT, cpf TEXT, email TEXT
         );
         CREATE TABLE IF NOT EXISTS orcamentos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,6 +101,25 @@ def init_db():
             pass
         try:
             c.execute("ALTER TABLE clientes ADD COLUMN cnpj_cpf TEXT")
+        except Exception:
+            pass
+        try:
+            c.execute("ALTER TABLE clientes ADD COLUMN email TEXT")
+        except Exception:
+            pass
+        try:
+            c.execute("ALTER TABLE clientes ADD COLUMN cnpj TEXT")
+        except Exception:
+            pass
+        try:
+            c.execute("ALTER TABLE clientes ADD COLUMN cpf TEXT")
+        except Exception:
+            pass
+        # migra dado combinado para coluna separada cnpj (sem perder)
+        try:
+            c.execute("""UPDATE clientes SET cnpj=cnpj_cpf
+                         WHERE (cnpj IS NULL OR cnpj='')
+                           AND cnpj_cpf IS NOT NULL AND cnpj_cpf!=''""")
         except Exception:
             pass
 
@@ -165,7 +185,8 @@ def gerar_excel(orc_id):
         return None
 
     with get_db() as c:
-        orc  = c.execute("""SELECT o.*,cl.nome as cnome,cl.telefone as ctel,cl.cnpj_cpf as ccnpj
+        orc  = c.execute("""SELECT o.*,cl.nome as cnome,cl.telefone as ctel,
+                                   cl.cnpj as ccnpj,cl.cpf as ccpf,cl.email as cemail
                             FROM orcamentos o JOIN clientes cl ON cl.id=o.cliente_id
                             WHERE o.id=?""", (orc_id,)).fetchone()
         if not orc: return None
@@ -229,9 +250,14 @@ def gerar_excel(orc_id):
 
     cell('D7', f'Orc.No "{orc["numero"]}"', bf10)
     cell('E7', f'OS. "{orc["os_numero"] or ""}"', nf)
-    if orc['ccnpj']:
-        cell('D8', 'CNPJ/CPF:', bf10)
-        cell('E8', orc['ccnpj'], nf)
+    _doc_lbl = ('CNPJ' if orc['ccnpj'] else '') or ('CPF' if orc['ccpf'] else '')
+    _doc_val = orc['ccnpj'] or orc['ccpf'] or ''
+    if orc['ccnpj'] and orc['ccpf']:
+        cell('D8', 'CNPJ:', bf10); cell('E8', orc['ccnpj'], nf)
+        cell('D9', 'CPF:',  bf10); cell('E9', orc['ccpf'],  nf)
+    elif _doc_val:
+        cell('D8', f'{_doc_lbl}:', bf10)
+        cell('E8', _doc_val, nf)
 
     for col,txt in [('D','(Opcional)'),('E','(Opcional)'),('F','(Obrigatorio)'),
                     ('G','(Obrigatorio)'),('H','(Obrigatorio)'),('I','(Obrigatorio)'),
@@ -321,7 +347,8 @@ def gerar_pdf(orc_id):
         return gerar_pdf(orc_id)
 
     with get_db() as c:
-        orc      = c.execute("""SELECT o.*, cl.nome as cnome, cl.cnpj_cpf as ccnpj
+        orc      = c.execute("""SELECT o.*, cl.nome as cnome,
+                                       cl.cnpj as ccnpj, cl.cpf as ccpf, cl.email as cemail
                                 FROM orcamentos o JOIN clientes cl ON cl.id=o.cliente_id
                                 WHERE o.id=?""", (orc_id,)).fetchone()
         if not orc: return None
@@ -427,10 +454,14 @@ def gerar_pdf(orc_id):
          P(f'{orc["numero"]:04d}', bold=True, size=10)],
     ]
     _cstyle = list(_base)
-    if orc['ccnpj']:
-        _cr.append([P(f'CNPJ/CPF: {orc["ccnpj"]}', size=8, color=DGREY),
+    _doc_parts = []
+    if orc['ccnpj']: _doc_parts.append(f'CNPJ: {orc["ccnpj"]}')
+    if orc['ccpf']:  _doc_parts.append(f'CPF: {orc["ccpf"]}')
+    if _doc_parts:
+        _row_idx = len(_cr)
+        _cr.append([P('   '.join(_doc_parts), size=8, color=DGREY),
                     P('', size=8), P('', size=8)])
-        _cstyle.append(('SPAN', (0, 2), (2, 2)))
+        _cstyle.append(('SPAN', (0, _row_idx), (2, _row_idx)))
     client_tbl = Table(_cr, colWidths=[161*mm, 56*mm, 56*mm])
     client_tbl.setStyle(TableStyle(_cstyle))
     story.append(client_tbl)
@@ -638,7 +669,7 @@ PECAS_COLS = [
     ('frota',      'Frota',              68),
     ('codigo',     'Cod. Fabricante',   128),
     ('descricao',  'Descricao da Peca', 306),
-    ('unidade',    'Unid.',              55),
+    ('unidade',    'Unid.',              65),
     ('ncm',        'NCM',                98),
     ('quantidade', 'Qtd',                56),
     ('valor',      'Vlr Unit.',          88),
@@ -646,10 +677,13 @@ PECAS_COLS = [
 
 SERV_COLS = [
     ('descricao',  'Descricao do Servico', 487),
-    ('unidade',    'Unid.',                 55),
+    ('unidade',    'Unid.',                 65),
     ('quantidade', 'Qtd',                   56),
     ('valor',      'Vlr Unit.',             97),
 ]
+
+PECAS_UNIDADES = ['UN', 'PÇ', 'PAR', 'JG', 'CJ', 'CX', 'MT', 'M²', 'KG', 'L']
+SERV_UNIDADES  = ['SV', 'UN', 'H', 'MT', 'M²']
 
 
 class App(tk.Tk):
@@ -1043,6 +1077,7 @@ class App(tk.Tk):
         self._edit_id = None          # trata como novo ao salvar
         self.fv_data.set(datetime.now().strftime('%d/%m/%Y'))
         self.fv_status.set('Pendente')
+        self._suggest_numero()        # sugere próximo número disponível
         self.nb.select(1)
         messagebox.showinfo("Duplicar",
             "Orcamento carregado como copia.\nAlteree salve para criar um novo numero.")
@@ -1103,6 +1138,7 @@ class App(tk.Tk):
         self._cb_cliente = ttk.Combobox(r1, textvariable=self.fv_cliente, width=36)
         self._cb_cliente.pack(side='left', padx=4)
         ttk.Button(r1, text="+ Novo Cliente", command=self._dlg_add_client).pack(side='left', padx=4)
+        self.fv_cliente.trace_add('write', self._suggest_numero)
         lbl(r1, "Data: *", 8)
         self.fv_data = tk.StringVar(value=datetime.now().strftime('%d/%m/%Y'))
         ttk.Entry(r1, textvariable=self.fv_data, width=12).pack(side='left', padx=4)
@@ -1110,7 +1146,10 @@ class App(tk.Tk):
         r2 = row_frame()
         lbl(r2, "No OS:")
         self.fv_os = tk.StringVar()
-        ttk.Entry(r2, textvariable=self.fv_os, width=16).pack(side='left', padx=4)
+        ttk.Entry(r2, textvariable=self.fv_os, width=14).pack(side='left', padx=4)
+        lbl(r2, "No Orc.:", 9)
+        self.fv_num = tk.StringVar()
+        ttk.Entry(r2, textvariable=self.fv_num, width=7).pack(side='left', padx=4)
         lbl(r2, "Status:", 8)
         self.fv_status = tk.StringVar(value='Pendente')
         ttk.Combobox(r2, textvariable=self.fv_status,
@@ -1207,8 +1246,12 @@ class App(tk.Tk):
                         unidade=un, ncm=ncm, quantidade=qtd, valor=val)
         for i, (key, _, _) in enumerate(PECAS_COLS):
             vs[key] = tk.StringVar(value=str(defaults[key]))
-            ttk.Entry(self._pecas_table, textvariable=vs[key]).grid(
-                row=row, column=i, sticky='ew', padx=1, pady=1)
+            if key == 'unidade':
+                w = ttk.Combobox(self._pecas_table, textvariable=vs[key],
+                                 values=PECAS_UNIDADES, width=4)
+            else:
+                w = ttk.Entry(self._pecas_table, textvariable=vs[key])
+            w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
             if key in ('quantidade', 'valor'):
                 vs[key].trace_add('write', lambda *_: self._calc())
         self._pecas_rows.append((row, vs))
@@ -1260,8 +1303,12 @@ class App(tk.Tk):
         defaults = dict(descricao=desc, unidade=un, quantidade=qtd, valor=val)
         for i, (key, _, _) in enumerate(SERV_COLS):
             vs[key] = tk.StringVar(value=str(defaults[key]))
-            ttk.Entry(self._serv_table, textvariable=vs[key]).grid(
-                row=row, column=i, sticky='ew', padx=1, pady=1)
+            if key == 'unidade':
+                w = ttk.Combobox(self._serv_table, textvariable=vs[key],
+                                 values=SERV_UNIDADES, width=4)
+            else:
+                w = ttk.Entry(self._serv_table, textvariable=vs[key])
+            w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
             if key in ('quantidade', 'valor'):
                 vs[key].trace_add('write', lambda *_: self._calc())
         self._serv_rows.append((row, vs))
@@ -1302,6 +1349,17 @@ class App(tk.Tk):
     def _auto_extenso(self):
         _, _, tg = self._calc()
         self.fv_extenso.set(f'({extenso(tg)})')
+
+    def _suggest_numero(self, *_):
+        if self._edit_id:
+            return
+        nome = self.fv_cliente.get().strip()
+        if not nome:
+            return
+        with get_db() as c:
+            cl = c.execute("SELECT id FROM clientes WHERE nome=?", (nome,)).fetchone()
+        if cl:
+            self.fv_num.set(str(next_numero(cl['id'])))
 
     # ── salvar ────────────────────────────────────────────────────────────────
 
@@ -1358,21 +1416,32 @@ class App(tk.Tk):
         fields, pecas, servicos = result
         cid = fields['cliente_id']
 
-        with get_db() as c:
+        def _parse_num(fallback):
+            try:
+                n = int(self.fv_num.get().strip())
+                return n if n >= 1 else fallback
+            except (ValueError, AttributeError):
+                return fallback
+
+        try:
+          with get_db() as c:
             if self._edit_id:
-                c.execute("""UPDATE orcamentos SET data=?,os_numero=?,prazo_pagto=?,
+                num = _parse_num(
+                    c.execute("SELECT numero FROM orcamentos WHERE id=?",
+                              (self._edit_id,)).fetchone()[0])
+                c.execute("""UPDATE orcamentos SET numero=?,data=?,os_numero=?,prazo_pagto=?,
                              prazo_entrega=?,frete=?,garantia=?,total_pecas=?,total_servicos=?,
                              total_geral=?,total_texto=?,status=? WHERE id=?""",
-                          (fields['data'],fields['os_numero'],fields['prazo_pagto'],
+                          (num,fields['data'],fields['os_numero'],fields['prazo_pagto'],
                            fields['prazo_entrega'],fields['frete'],fields['garantia'],
                            fields['total_pecas'],fields['total_servicos'],fields['total_geral'],
                            fields['total_texto'],fields['status'], self._edit_id))
                 c.execute("DELETE FROM orcamento_pecas    WHERE orcamento_id=?", (self._edit_id,))
                 c.execute("DELETE FROM orcamento_servicos WHERE orcamento_id=?", (self._edit_id,))
                 oid = self._edit_id
-                msg = f"Orcamento N°{c.execute('SELECT numero FROM orcamentos WHERE id=?',(oid,)).fetchone()[0]} atualizado."
+                msg = f"Orcamento N°{num} atualizado."
             else:
-                num = next_numero(cid)
+                num = _parse_num(next_numero(cid))
                 cur = c.execute("""INSERT INTO orcamentos
                                    (cliente_id,numero,data,os_numero,prazo_pagto,prazo_entrega,
                                     frete,garantia,total_pecas,total_servicos,total_geral,total_texto,status)
@@ -1383,6 +1452,11 @@ class App(tk.Tk):
                                  fields['total_texto'],fields['status']))
                 oid = cur.lastrowid
                 msg = f"Orcamento N°{num} criado."
+        except sqlite3.IntegrityError:
+            messagebox.showerror("Numero duplicado",
+                f"Ja existe um orcamento N°{self.fv_num.get().strip()} para este cliente.\n"
+                "Altere o numero e tente novamente.")
+            return None
 
             for p in pecas:
                 c.execute("""INSERT INTO orcamento_pecas
@@ -1465,6 +1539,7 @@ class App(tk.Tk):
         self.fv_cliente.set(orc['nome'])
         self.fv_data.set(orc['data'])
         self.fv_os.set(orc['os_numero'] or '')
+        self.fv_num.set(str(orc['numero']))
         self.fv_status.set(orc['status'])
         self.fv_pagto.set(orc['prazo_pagto'])
         self.fv_entrega.set(orc['prazo_entrega'])
@@ -1493,7 +1568,7 @@ class App(tk.Tk):
 
         self._edit_id = None
         self.fv_cliente.set(''); self.fv_data.set(datetime.now().strftime('%d/%m/%Y'))
-        self.fv_os.set('');      self.fv_status.set('Pendente')
+        self.fv_os.set('');      self.fv_num.set('');      self.fv_status.set('Pendente')
         self.fv_pagto.set('30 DIAS'); self.fv_entrega.set('10 DIAS')
         self.fv_frete.set('SEM FRETE'); self.fv_garantia.set('90 DIAS'); self.fv_extenso.set('')
 
@@ -1536,12 +1611,22 @@ class App(tk.Tk):
         tk.Label(r2, text="Telefone:", bg=STYLE_BG, width=12, anchor='w').pack(side='left')
         self.cl_tel = tk.StringVar()
         ttk.Entry(r2, textvariable=self.cl_tel, width=16).pack(side='left', padx=4)
-        tk.Label(r2, text="CNPJ/CPF:", bg=STYLE_BG).pack(side='left', padx=(10,2))
+        tk.Label(r2, text="Email:", bg=STYLE_BG).pack(side='left', padx=(10,2))
+        self.cl_email = tk.StringVar()
+        ttk.Entry(r2, textvariable=self.cl_email, width=38).pack(side='left', padx=4)
+
+        r3 = crow()
+        tk.Label(r3, text="CNPJ:", bg=STYLE_BG, width=12, anchor='w').pack(side='left')
         self.cl_cnpj = tk.StringVar()
-        ttk.Entry(r2, textvariable=self.cl_cnpj, width=22).pack(side='left', padx=4)
-        tk.Label(r2, text="Endereco:", bg=STYLE_BG).pack(side='left', padx=(10,2))
+        ttk.Entry(r3, textvariable=self.cl_cnpj, width=22).pack(side='left', padx=4)
+        tk.Label(r3, text="CPF:", bg=STYLE_BG).pack(side='left', padx=(10,2))
+        self.cl_cpf = tk.StringVar()
+        ttk.Entry(r3, textvariable=self.cl_cpf, width=18).pack(side='left', padx=4)
+
+        r4 = crow()
+        tk.Label(r4, text="Endereco:", bg=STYLE_BG, width=12, anchor='w').pack(side='left')
         self.cl_end = tk.StringVar()
-        ttk.Entry(r2, textvariable=self.cl_end, width=40).pack(side='left', padx=4)
+        ttk.Entry(r4, textvariable=self.cl_end, width=72).pack(side='left', padx=4)
 
         rbf = crow()
         self._cl_save_btn = ttk.Button(rbf, text="Salvar Cliente", command=self._save_client)
@@ -1549,10 +1634,11 @@ class App(tk.Tk):
         ttk.Button(rbf, text="Limpar / Cancelar", command=self._clear_client).pack(side='left')
 
         # lista
-        cols = ('id','nome','cnpj_cpf','contato','telefone','qtd')
+        cols = ('id','nome','cnpj','cpf','telefone','email','qtd')
         self._tree_cl = ttk.Treeview(t, columns=cols, show='headings')
-        for cid,txt,w in [('id','ID',50),('nome','Nome',220),('cnpj_cpf','CNPJ/CPF',140),
-                           ('contato','Contato',160),('telefone','Telefone',110),('qtd','Orcamentos',90)]:
+        for cid,txt,w in [('id','ID',40),('nome','Nome',190),('cnpj','CNPJ',130),
+                           ('cpf','CPF',110),('telefone','Telefone',100),
+                           ('email','Email',180),('qtd','Orcamentos',80)]:
             self._tree_cl.heading(cid, text=txt)
             self._tree_cl.column(cid, width=w, anchor='center' if cid in ('id','qtd') else 'w')
 
@@ -1576,16 +1662,20 @@ class App(tk.Tk):
         try:
             with get_db() as c:
                 if self._cl_edit_id:
-                    c.execute("UPDATE clientes SET nome=?,contato=?,telefone=?,endereco=?,cnpj_cpf=? WHERE id=?",
+                    c.execute("""UPDATE clientes SET nome=?,contato=?,telefone=?,endereco=?,
+                                 cnpj=?,cpf=?,email=? WHERE id=?""",
                               (nome, self.cl_contato.get().strip(),
                                self.cl_tel.get().strip(), self.cl_end.get().strip(),
-                               self.cl_cnpj.get().strip(), self._cl_edit_id))
+                               self.cl_cnpj.get().strip(), self.cl_cpf.get().strip(),
+                               self.cl_email.get().strip(), self._cl_edit_id))
                     messagebox.showinfo("Salvo", f"Cliente '{nome}' atualizado.")
                 else:
-                    c.execute("INSERT INTO clientes (nome,contato,telefone,endereco,cnpj_cpf) VALUES (?,?,?,?,?)",
+                    c.execute("""INSERT INTO clientes (nome,contato,telefone,endereco,cnpj,cpf,email)
+                                 VALUES (?,?,?,?,?,?,?)""",
                               (nome, self.cl_contato.get().strip(),
                                self.cl_tel.get().strip(), self.cl_end.get().strip(),
-                               self.cl_cnpj.get().strip()))
+                               self.cl_cnpj.get().strip(), self.cl_cpf.get().strip(),
+                               self.cl_email.get().strip()))
                     messagebox.showinfo("Salvo", f"Cliente '{nome}' cadastrado.")
             self._clear_client()
             self._refresh_clients_list()
@@ -1600,18 +1690,21 @@ class App(tk.Tk):
         self._cl_edit_id = vals[0]
         with get_db() as c:
             r = c.execute("SELECT * FROM clientes WHERE id=?", (self._cl_edit_id,)).fetchone()
-        self.cl_nome.set(r['nome']    or '')
-        self.cl_contato.set(r['contato'] or '')
-        self.cl_tel.set(r['telefone'] or '')
-        self.cl_cnpj.set(r['cnpj_cpf'] or '')
-        self.cl_end.set(r['endereco'] or '')
+        self.cl_nome.set(r['nome']     or '')
+        self.cl_contato.set(r['contato']  or '')
+        self.cl_tel.set(r['telefone']  or '')
+        self.cl_email.set(r['email']    or '')
+        self.cl_cnpj.set(r['cnpj']     or '')
+        self.cl_cpf.set(r['cpf']      or '')
+        self.cl_end.set(r['endereco']  or '')
         self._cl_edit_lbl.config(text=f"Editando: {r['nome']}")
         self._cl_save_btn.config(text="Atualizar Cliente")
 
     def _clear_client(self):
         self._cl_edit_id = None
-        self.cl_nome.set(''); self.cl_contato.set('')
-        self.cl_tel.set('');  self.cl_cnpj.set('');  self.cl_end.set('')
+        self.cl_nome.set('');  self.cl_contato.set('')
+        self.cl_tel.set('');   self.cl_email.set('')
+        self.cl_cnpj.set('');  self.cl_cpf.set('');   self.cl_end.set('')
         self._cl_edit_lbl.config(text="")
         self._cl_save_btn.config(text="Salvar Cliente")
 
@@ -1637,11 +1730,12 @@ class App(tk.Tk):
     def _refresh_clients_list(self):
         for i in self._tree_cl.get_children(): self._tree_cl.delete(i)
         with get_db() as c:
-            rows = c.execute("""SELECT c.id,c.nome,c.cnpj_cpf,c.contato,c.telefone,COUNT(o.id)
+            rows = c.execute("""SELECT c.id,c.nome,c.cnpj,c.cpf,c.telefone,c.email,COUNT(o.id)
                                 FROM clientes c LEFT JOIN orcamentos o ON o.cliente_id=c.id
                                 GROUP BY c.id ORDER BY c.nome""").fetchall()
         for r in rows:
-            self._tree_cl.insert('','end', values=(r[0],r[1],r[2] or '-',r[3] or '-',r[4] or '-',r[5]))
+            self._tree_cl.insert('','end', values=(
+                r[0], r[1], r[2] or '-', r[3] or '-', r[4] or '-', r[5] or '-', r[6]))
 
     def _refresh_client_combo(self):
         with get_db() as c:
@@ -1651,20 +1745,44 @@ class App(tk.Tk):
     def _dlg_add_client(self):
         dlg = tk.Toplevel(self)
         dlg.title("Novo Cliente")
-        dlg.geometry("500x165")
+        dlg.geometry("560x300")
+        dlg.resizable(False, False)
         dlg.transient(self); dlg.grab_set()
 
-        tk.Label(dlg, text="Nome: *").grid(row=0, column=0, padx=10, pady=10, sticky='w')
+        PAD = {'padx': (10, 4), 'pady': 7, 'sticky': 'w'}
+
+        tk.Label(dlg, text="Nome: *").grid(row=0, column=0, **PAD)
         nv = tk.StringVar()
-        ttk.Entry(dlg, textvariable=nv, width=38).grid(row=0, column=1, columnspan=3, padx=8, sticky='w')
+        ttk.Entry(dlg, textvariable=nv, width=48).grid(
+            row=0, column=1, columnspan=3, padx=(4,10), pady=7, sticky='w')
 
-        tk.Label(dlg, text="Telefone:").grid(row=1, column=0, padx=10, sticky='w')
+        tk.Label(dlg, text="Contato:").grid(row=1, column=0, **PAD)
+        contv = tk.StringVar()
+        ttk.Entry(dlg, textvariable=contv, width=48).grid(
+            row=1, column=1, columnspan=3, padx=(4,10), pady=7, sticky='w')
+
+        tk.Label(dlg, text="Telefone:").grid(row=2, column=0, **PAD)
         tv = tk.StringVar()
-        ttk.Entry(dlg, textvariable=tv, width=16).grid(row=1, column=1, sticky='w', padx=(8, 4))
+        ttk.Entry(dlg, textvariable=tv, width=18).grid(
+            row=2, column=1, padx=(4,8), pady=7, sticky='w')
+        tk.Label(dlg, text="Email:").grid(row=2, column=2, padx=(8,4), pady=7, sticky='w')
+        ev = tk.StringVar()
+        ttk.Entry(dlg, textvariable=ev, width=26).grid(
+            row=2, column=3, padx=(4,10), pady=7, sticky='w')
 
-        tk.Label(dlg, text="CNPJ/CPF:").grid(row=1, column=2, padx=(8, 2), sticky='w')
-        cv = tk.StringVar()
-        ttk.Entry(dlg, textvariable=cv, width=22).grid(row=1, column=3, sticky='w', padx=4)
+        tk.Label(dlg, text="CNPJ:").grid(row=3, column=0, **PAD)
+        cnpjv = tk.StringVar()
+        ttk.Entry(dlg, textvariable=cnpjv, width=22).grid(
+            row=3, column=1, padx=(4,8), pady=7, sticky='w')
+        tk.Label(dlg, text="CPF:").grid(row=3, column=2, padx=(8,4), pady=7, sticky='w')
+        cpfv = tk.StringVar()
+        ttk.Entry(dlg, textvariable=cpfv, width=18).grid(
+            row=3, column=3, padx=(4,10), pady=7, sticky='w')
+
+        tk.Label(dlg, text="Endereco:").grid(row=4, column=0, **PAD)
+        endv = tk.StringVar()
+        ttk.Entry(dlg, textvariable=endv, width=48).grid(
+            row=4, column=1, columnspan=3, padx=(4,10), pady=7, sticky='w')
 
         def _save():
             nome = nv.get().strip()
@@ -1672,8 +1790,12 @@ class App(tk.Tk):
                 messagebox.showerror("Erro", "Nome obrigatorio.", parent=dlg); return
             try:
                 with get_db() as c:
-                    c.execute("INSERT INTO clientes (nome,telefone,cnpj_cpf) VALUES (?,?,?)",
-                              (nome, tv.get().strip(), cv.get().strip()))
+                    c.execute("""INSERT INTO clientes
+                                 (nome,contato,telefone,email,cnpj,cpf,endereco)
+                                 VALUES (?,?,?,?,?,?,?)""",
+                              (nome, contv.get().strip(), tv.get().strip(),
+                               ev.get().strip(), cnpjv.get().strip(),
+                               cpfv.get().strip(), endv.get().strip()))
                 self._refresh_client_combo()
                 self._refresh_clients_list()
                 self.fv_cliente.set(nome)
@@ -1681,7 +1803,10 @@ class App(tk.Tk):
             except sqlite3.IntegrityError:
                 messagebox.showerror("Erro", f"Cliente '{nome}' ja existe.", parent=dlg)
 
-        ttk.Button(dlg, text="Salvar", command=_save).grid(row=2, column=3, pady=10, sticky='e', padx=8)
+        ttk.Button(dlg, text="Cancelar", command=dlg.destroy).grid(
+            row=5, column=2, pady=12, padx=4, sticky='e')
+        ttk.Button(dlg, text="Salvar Cliente", command=_save).grid(
+            row=5, column=3, pady=12, padx=(4,10), sticky='e')
 
     # ─────────────────────────────────────────────────────────────────────────
     # TAB 4 — painel financeiro
