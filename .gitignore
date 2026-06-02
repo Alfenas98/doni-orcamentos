@@ -16,5 +16,10 @@ DoniOrcamentos/
 # Instalador compilado (gerado pelo Inno Setup)
 installer_output/
 
+# Screenshots de teste (nunca versionar)
+screenshot_*.png
+doni_logo_header.png
+doni_redesign_*.png
+
 # Claude Code (dados internos da ferramenta)
 .claude/
