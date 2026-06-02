@@ -135,6 +135,31 @@ def fmt_brl(v):
     except Exception:
         return "R$ 0,00"
 
+def _brl_parse(s):
+    """Converte string de moeda BR (R$ 1.000,50) para float."""
+    s = str(s).replace('R$', '').replace('\xa0', '').replace(' ', '').strip()
+    if ',' in s and '.' in s:      # 1.000,50 → 1000.50
+        s = s.replace('.', '').replace(',', '.')
+    elif ',' in s:                  # 1000,50 → 1000.50
+        s = s.replace(',', '.')
+    try:
+        return float(s or '0')
+    except ValueError:
+        return 0.0
+
+def _fmt_brl_sv(sv):
+    """Formata StringVar como moeda BR ao sair do campo (FocusOut)."""
+    s = sv.get().strip()
+    if not s:
+        return                # campo vazio: não força "R$ 0,00"
+    val = _brl_parse(s)
+    sv.set(f"R$ {val:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'))
+
+def _raw_brl_sv(sv):
+    """Remove a formatação R$ ao entrar no campo (FocusIn) pra facilitar edição."""
+    val = _brl_parse(sv.get())
+    sv.set('' if val == 0 else f"{val:.2f}".replace('.', ',').rstrip('0').rstrip(','))
+
 # ── número por extenso (PT-BR) ───────────────────────────────────────────────
 
 _UN  = ['','UM','DOIS','TRES','QUATRO','CINCO','SEIS','SETE','OITO','NOVE',
@@ -832,7 +857,9 @@ class App(tk.Tk):
 
         lbl("Data:").pack(side='left')
         self.sv_data = tk.StringVar()
-        ttk.Entry(row, textvariable=self.sv_data, width=12).pack(side='left', padx=(3,10))
+        ttk.Entry(row, textvariable=self.sv_data, width=12).pack(side='left', padx=(3,1))
+        ttk.Button(row, text="📅", width=3,
+                   command=lambda: self._open_calendar(self.sv_data)).pack(side='left', padx=(0,10))
 
         lbl("Status:").pack(side='left')
         self.sv_status = tk.StringVar(value='Todos')
@@ -848,10 +875,14 @@ class App(tk.Tk):
         row2.pack(fill='x', padx=10, pady=(0,6))
         tk.Label(row2, text="De:",  bg=STYLE_BG).pack(side='left')
         self.sv_de  = tk.StringVar()
-        ttk.Entry(row2, textvariable=self.sv_de,  width=12).pack(side='left', padx=(3,10))
+        ttk.Entry(row2, textvariable=self.sv_de,  width=12).pack(side='left', padx=(3,1))
+        ttk.Button(row2, text="📅", width=3,
+                   command=lambda: self._open_calendar(self.sv_de)).pack(side='left', padx=(0,8))
         tk.Label(row2, text="Ate:", bg=STYLE_BG).pack(side='left')
         self.sv_ate = tk.StringVar()
-        ttk.Entry(row2, textvariable=self.sv_ate, width=12).pack(side='left', padx=(3,10))
+        ttk.Entry(row2, textvariable=self.sv_ate, width=12).pack(side='left', padx=(3,1))
+        ttk.Button(row2, text="📅", width=3,
+                   command=lambda: self._open_calendar(self.sv_ate)).pack(side='left', padx=(0,8))
         tk.Label(row2, text="(dd/mm/aaaa - filtra por periodo)",
                  bg=STYLE_BG, fg='#999', font=('Arial',7,'italic')).pack(side='left')
 
@@ -1141,7 +1172,8 @@ class App(tk.Tk):
         self.fv_cliente.trace_add('write', self._suggest_numero)
         lbl(r1, "Data: *", 8)
         self.fv_data = tk.StringVar(value=datetime.now().strftime('%d/%m/%Y'))
-        ttk.Entry(r1, textvariable=self.fv_data, width=12).pack(side='left', padx=4)
+        ttk.Entry(r1, textvariable=self.fv_data, width=12).pack(side='left', padx=(4,1))
+        ttk.Button(r1, text="📅", width=3, command=self._open_calendar).pack(side='left', padx=(0,4))
 
         r2 = row_frame()
         lbl(r2, "No OS:")
@@ -1221,8 +1253,9 @@ class App(tk.Tk):
         self._pecas_table = tk.Frame(pf, bg=STYLE_BG)
         self._pecas_table.pack(fill='x', padx=6, pady=(4,2))
 
-        for i, (_, _, px) in enumerate(PECAS_COLS):
-            self._pecas_table.columnconfigure(i, minsize=px, weight=0)
+        for i, (key, _, px) in enumerate(PECAS_COLS):
+            self._pecas_table.columnconfigure(
+                i, minsize=px, weight=1 if key == 'descricao' else 0)
 
         for i, (_, label, _) in enumerate(PECAS_COLS):
             cell = tk.Frame(self._pecas_table, bg=CLR_BLUE)
@@ -1254,6 +1287,11 @@ class App(tk.Tk):
             w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
             if key in ('quantidade', 'valor'):
                 vs[key].trace_add('write', lambda *_: self._calc())
+            if key == 'valor':
+                w.bind('<FocusOut>', lambda e, sv=vs[key]: _fmt_brl_sv(sv))
+                w.bind('<FocusIn>',  lambda e, sv=vs[key]: _raw_brl_sv(sv))
+                if _brl_parse(defaults['valor']) != 0:
+                    _fmt_brl_sv(vs[key])
         self._pecas_rows.append((row, vs))
 
     def _rem_peca_row(self):
@@ -1279,8 +1317,9 @@ class App(tk.Tk):
         self._serv_table = tk.Frame(sf, bg=STYLE_BG)
         self._serv_table.pack(fill='x', padx=6, pady=(4,2))
 
-        for i, (_, _, px) in enumerate(SERV_COLS):
-            self._serv_table.columnconfigure(i, minsize=px, weight=0)
+        for i, (key, _, px) in enumerate(SERV_COLS):
+            self._serv_table.columnconfigure(
+                i, minsize=px, weight=1 if key == 'descricao' else 0)
 
         for i, (_, label, _) in enumerate(SERV_COLS):
             cell = tk.Frame(self._serv_table, bg=CLR_BLUE)
@@ -1311,6 +1350,11 @@ class App(tk.Tk):
             w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
             if key in ('quantidade', 'valor'):
                 vs[key].trace_add('write', lambda *_: self._calc())
+            if key == 'valor':
+                w.bind('<FocusOut>', lambda e, sv=vs[key]: _fmt_brl_sv(sv))
+                w.bind('<FocusIn>',  lambda e, sv=vs[key]: _raw_brl_sv(sv))
+                if _brl_parse(defaults['valor']) != 0:
+                    _fmt_brl_sv(vs[key])
         self._serv_rows.append((row, vs))
 
     def _rem_serv_row(self):
@@ -1330,8 +1374,7 @@ class App(tk.Tk):
     # ── calculos ─────────────────────────────────────────────────────────────
 
     def _parse(self, s):
-        try: return float(str(s).replace(',','.') or 0)
-        except: return 0.0
+        return _brl_parse(s)
 
     def _calc(self):
         tp = sum(self._parse(v['quantidade'].get()) * self._parse(v['valor'].get())
@@ -1360,6 +1403,105 @@ class App(tk.Tk):
             cl = c.execute("SELECT id FROM clientes WHERE nome=?", (nome,)).fetchone()
         if cl:
             self.fv_num.set(str(next_numero(cl['id'])))
+
+    def _open_calendar(self, target_sv=None):
+        import calendar as _cal
+        if target_sv is None:
+            target_sv = self.fv_data
+
+        MESES = ['Janeiro','Fevereiro','Marco','Abril','Maio','Junho',
+                 'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
+        DIAS  = ['Seg','Ter','Qua','Qui','Sex','Sab','Dom']
+
+        try:
+            curr = datetime.strptime(target_sv.get().strip(), '%d/%m/%Y')
+        except ValueError:
+            curr = datetime.now()
+
+        sel = {'y': curr.year, 'm': curr.month, 'd': curr.day}
+        nav = {'y': curr.year, 'm': curr.month}
+
+        dlg = tk.Toplevel(self)
+        dlg.title("Selecionar Data")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+
+        # ── cabeçalho azul com mês/ano e navegação ─────────────────────────
+        hdr = tk.Frame(dlg, bg=CLR_NAVY, pady=4)
+        hdr.pack(fill='x')
+        tk.Button(hdr, text='◀', bg=CLR_NAVY, fg='white',
+                  relief='flat', font=('Arial',10,'bold'), cursor='hand2',
+                  activebackground=CLR_BLUE, activeforeground='white',
+                  command=lambda: _nav(-1)).pack(side='left', padx=8)
+        lbl_mes = tk.Label(hdr, text='', bg=CLR_NAVY, fg='white',
+                           font=('Arial',10,'bold'), width=16)
+        lbl_mes.pack(side='left', expand=True)
+        tk.Button(hdr, text='▶', bg=CLR_NAVY, fg='white',
+                  relief='flat', font=('Arial',10,'bold'), cursor='hand2',
+                  activebackground=CLR_BLUE, activeforeground='white',
+                  command=lambda: _nav(1)).pack(side='right', padx=8)
+
+        # ── frame único com 7 colunas uniformes: cabeçalho + dias alinhados
+        cal_f = tk.Frame(dlg, bg=STYLE_BG)
+        cal_f.pack(padx=8, pady=(6, 8))
+        for col in range(7):
+            cal_f.columnconfigure(col, minsize=38, uniform='cal')
+
+        # Nomes dos dias (row 0) — mesma grade das colunas
+        for col, d in enumerate(DIAS):
+            tk.Label(cal_f, text=d, bg=CLR_BLUE, fg='white',
+                     font=('Arial', 8, 'bold'), anchor='center').grid(
+                row=0, column=col, sticky='ew', padx=1, pady=(0, 2))
+
+        # Dias do mês (rows 1+) — recarregados a cada navegação
+        day_btns = []
+
+        def _refresh():
+            lbl_mes.config(text=f"{MESES[nav['m']-1]}  {nav['y']}")
+            for b in day_btns:
+                b.destroy()
+            day_btns.clear()
+
+            today = datetime.now().date()
+            weeks = _cal.monthcalendar(nav['y'], nav['m'])
+            for r, week in enumerate(weeks):
+                for c, day in enumerate(week):
+                    if day == 0:
+                        lbl = tk.Label(cal_f, text='', bg=STYLE_BG)
+                        lbl.grid(row=r + 1, column=c, sticky='ew', padx=1, pady=1)
+                        day_btns.append(lbl)
+                    else:
+                        is_sel   = (day == sel['d'] and
+                                    nav['m'] == sel['m'] and nav['y'] == sel['y'])
+                        is_today = (datetime(nav['y'], nav['m'], day).date() == today)
+                        bg  = CLR_BLUE if is_sel  else ('#e3f0ff' if is_today else 'white')
+                        fg  = 'white'  if is_sel  else (CLR_BLUE  if is_today else CLR_NAVY)
+                        fnt = ('Arial', 9, 'bold') if (is_sel or is_today) else ('Arial', 9)
+                        btn = tk.Button(cal_f, text=str(day),
+                                        bg=bg, fg=fg, relief='flat', font=fnt,
+                                        cursor='hand2',
+                                        activebackground=CLR_LBLUE,
+                                        activeforeground='white',
+                                        command=lambda d=day: _pick(d))
+                        btn.grid(row=r + 1, column=c, sticky='ew', padx=1, pady=1)
+                        day_btns.append(btn)
+
+        def _nav(delta):
+            m = nav['m'] + delta
+            if m < 1:   m = 12; nav['y'] -= 1
+            elif m > 12: m = 1; nav['y'] += 1
+            nav['m'] = m
+            _refresh()
+
+        def _pick(day):
+            sel['y'] = nav['y']; sel['m'] = nav['m']; sel['d'] = day
+            target_sv.set(datetime(nav['y'], nav['m'], day).strftime('%d/%m/%Y'))
+            dlg.destroy()
+
+        _refresh()
+        dlg.update_idletasks()
+        dlg.geometry(f'+{self.winfo_x()+400}+{self.winfo_y()+200}')
 
     # ── salvar ────────────────────────────────────────────────────────────────
 
