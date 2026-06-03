@@ -698,6 +698,7 @@ PECAS_COLS = [
     ('ncm',        'NCM',                98),
     ('quantidade', 'Qtd',                56),
     ('valor',      'Vlr Unit.',          88),
+    ('total',      'Vlr Total',          95),
 ]
 
 SERV_COLS = [
@@ -705,6 +706,7 @@ SERV_COLS = [
     ('unidade',    'Unid.',                 65),
     ('quantidade', 'Qtd',                   56),
     ('valor',      'Vlr Unit.',             97),
+    ('total',      'Vlr Total',             95),
 ]
 
 PECAS_UNIDADES = ['UN', 'PÇ', 'PAR', 'JG', 'CJ', 'CX', 'MT', 'M²', 'KG', 'L']
@@ -849,42 +851,40 @@ class App(tk.Tk):
 
         lbl("Cliente:").pack(side='left')
         self.sv_cliente = tk.StringVar()
-        ttk.Entry(row, textvariable=self.sv_cliente, width=28).pack(side='left', padx=(3,10))
+        self._cb_search_cliente = ttk.Combobox(row, textvariable=self.sv_cliente, width=24)
+        self._cb_search_cliente.pack(side='left', padx=(3,10))
+        self._cb_search_cliente.bind('<<ComboboxSelected>>', lambda e: self._refresh_list())
 
         lbl("No Orc:").pack(side='left')
         self.sv_num = tk.StringVar()
-        ttk.Entry(row, textvariable=self.sv_num, width=8).pack(side='left', padx=(3,10))
+        ttk.Entry(row, textvariable=self.sv_num, width=7).pack(side='left', padx=(3,10))
 
         lbl("Data:").pack(side='left')
         self.sv_data = tk.StringVar()
-        ttk.Entry(row, textvariable=self.sv_data, width=12).pack(side='left', padx=(3,1))
+        ttk.Entry(row, textvariable=self.sv_data, width=10).pack(side='left', padx=(3,1))
         ttk.Button(row, text="📅", width=3,
-                   command=lambda: self._open_calendar(self.sv_data)).pack(side='left', padx=(0,10))
+                   command=lambda: self._open_calendar(self.sv_data)).pack(side='left', padx=(0,8))
+
+        lbl("De:").pack(side='left')
+        self.sv_de = tk.StringVar()
+        ttk.Entry(row, textvariable=self.sv_de, width=10).pack(side='left', padx=(3,1))
+        ttk.Button(row, text="📅", width=3,
+                   command=lambda: self._open_calendar(self.sv_de)).pack(side='left', padx=(0,8))
+
+        lbl("Ate:").pack(side='left')
+        self.sv_ate = tk.StringVar()
+        ttk.Entry(row, textvariable=self.sv_ate, width=10).pack(side='left', padx=(3,1))
+        ttk.Button(row, text="📅", width=3,
+                   command=lambda: self._open_calendar(self.sv_ate)).pack(side='left', padx=(0,8))
 
         lbl("Status:").pack(side='left')
         self.sv_status = tk.StringVar(value='Todos')
         ttk.Combobox(row, textvariable=self.sv_status,
                      values=['Todos','Pendente','A Receber','Recebido'],
-                     width=12, state='readonly').pack(side='left', padx=(3,10))
+                     width=11, state='readonly').pack(side='left', padx=(3,10))
 
         ttk.Button(row, text="Pesquisar", command=self._refresh_list).pack(side='left', padx=4)
         ttk.Button(row, text="Limpar",    command=self._clear_search).pack(side='left')
-
-        # Filtro por periodo
-        row2 = tk.Frame(sf, bg=STYLE_BG)
-        row2.pack(fill='x', padx=10, pady=(0,6))
-        tk.Label(row2, text="De:",  bg=STYLE_BG).pack(side='left')
-        self.sv_de  = tk.StringVar()
-        ttk.Entry(row2, textvariable=self.sv_de,  width=12).pack(side='left', padx=(3,1))
-        ttk.Button(row2, text="📅", width=3,
-                   command=lambda: self._open_calendar(self.sv_de)).pack(side='left', padx=(0,8))
-        tk.Label(row2, text="Ate:", bg=STYLE_BG).pack(side='left')
-        self.sv_ate = tk.StringVar()
-        ttk.Entry(row2, textvariable=self.sv_ate, width=12).pack(side='left', padx=(3,1))
-        ttk.Button(row2, text="📅", width=3,
-                   command=lambda: self._open_calendar(self.sv_ate)).pack(side='left', padx=(0,8))
-        tk.Label(row2, text="(dd/mm/aaaa - filtra por periodo)",
-                 bg=STYLE_BG, fg='#999', font=('Arial',7,'italic')).pack(side='left')
 
         # area principal: treeview + painel de botoes
         main = tk.Frame(t, bg=STYLE_BG)
@@ -1274,25 +1274,43 @@ class App(tk.Tk):
     def _add_peca_row(self, frota='', cod='', desc='', un='', ncm='', qtd='', val=''):
         row = self._pecas_next_row
         self._pecas_next_row += 1
-        vs = {}
+        vs = {'total': tk.StringVar(value='')}
         defaults = dict(frota=frota, codigo=cod, descricao=desc,
                         unidade=un, ncm=ncm, quantidade=qtd, valor=val)
         for i, (key, _, _) in enumerate(PECAS_COLS):
-            vs[key] = tk.StringVar(value=str(defaults[key]))
-            if key == 'unidade':
-                w = ttk.Combobox(self._pecas_table, textvariable=vs[key],
-                                 values=PECAS_UNIDADES, width=4)
+            if key == 'total':
+                lbl = tk.Label(self._pecas_table, textvariable=vs['total'],
+                               bg='#e8edf2', font=('Arial', 9), anchor='e',
+                               relief='flat', padx=4)
+                lbl.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
             else:
-                w = ttk.Entry(self._pecas_table, textvariable=vs[key])
-            w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
-            if key in ('quantidade', 'valor'):
-                vs[key].trace_add('write', lambda *_: self._calc())
-            if key == 'valor':
-                w.bind('<FocusOut>', lambda e, sv=vs[key]: _fmt_brl_sv(sv))
-                w.bind('<FocusIn>',  lambda e, sv=vs[key]: _raw_brl_sv(sv))
-                if _brl_parse(defaults['valor']) != 0:
-                    _fmt_brl_sv(vs[key])
+                vs[key] = tk.StringVar(value=str(defaults[key]))
+                if key == 'unidade':
+                    w = ttk.Combobox(self._pecas_table, textvariable=vs[key],
+                                     values=PECAS_UNIDADES, width=4)
+                else:
+                    w = ttk.Entry(self._pecas_table, textvariable=vs[key])
+                w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
+                if key in ('quantidade', 'valor'):
+                    vs[key].trace_add('write', lambda *_, _vs=vs: self._update_peca_total(_vs))
+                if key == 'valor':
+                    w.bind('<FocusOut>', lambda e, sv=vs[key]: _fmt_brl_sv(sv))
+                    w.bind('<FocusIn>',  lambda e, sv=vs[key]: _raw_brl_sv(sv))
+                    if _brl_parse(defaults['valor']) != 0:
+                        _fmt_brl_sv(vs[key])
         self._pecas_rows.append((row, vs))
+        self._update_peca_total(vs)
+
+    def _update_peca_total(self, vs):
+        try:
+            qtd = _brl_parse(vs['quantidade'].get())
+            val = _brl_parse(vs['valor'].get())
+            tot = qtd * val
+            vs['total'].set(fmt_brl(tot) if tot else '')
+        except Exception:
+            vs['total'].set('')
+        if hasattr(self, '_serv_rows'):
+            self._calc()
 
     def _rem_peca_row(self):
         if len(self._pecas_rows) > 1:
@@ -1338,24 +1356,42 @@ class App(tk.Tk):
     def _add_serv_row(self, desc='', un='SV', qtd='', val=''):
         row = self._serv_next_row
         self._serv_next_row += 1
-        vs = {}
+        vs = {'total': tk.StringVar(value='')}
         defaults = dict(descricao=desc, unidade=un, quantidade=qtd, valor=val)
         for i, (key, _, _) in enumerate(SERV_COLS):
-            vs[key] = tk.StringVar(value=str(defaults[key]))
-            if key == 'unidade':
-                w = ttk.Combobox(self._serv_table, textvariable=vs[key],
-                                 values=SERV_UNIDADES, width=4)
+            if key == 'total':
+                lbl = tk.Label(self._serv_table, textvariable=vs['total'],
+                               bg='#e8edf2', font=('Arial', 9), anchor='e',
+                               relief='flat', padx=4)
+                lbl.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
             else:
-                w = ttk.Entry(self._serv_table, textvariable=vs[key])
-            w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
-            if key in ('quantidade', 'valor'):
-                vs[key].trace_add('write', lambda *_: self._calc())
-            if key == 'valor':
-                w.bind('<FocusOut>', lambda e, sv=vs[key]: _fmt_brl_sv(sv))
-                w.bind('<FocusIn>',  lambda e, sv=vs[key]: _raw_brl_sv(sv))
-                if _brl_parse(defaults['valor']) != 0:
-                    _fmt_brl_sv(vs[key])
+                vs[key] = tk.StringVar(value=str(defaults[key]))
+                if key == 'unidade':
+                    w = ttk.Combobox(self._serv_table, textvariable=vs[key],
+                                     values=SERV_UNIDADES, width=4)
+                else:
+                    w = ttk.Entry(self._serv_table, textvariable=vs[key])
+                w.grid(row=row, column=i, sticky='ew', padx=1, pady=1)
+                if key in ('quantidade', 'valor'):
+                    vs[key].trace_add('write', lambda *_, _vs=vs: self._update_serv_total(_vs))
+                if key == 'valor':
+                    w.bind('<FocusOut>', lambda e, sv=vs[key]: _fmt_brl_sv(sv))
+                    w.bind('<FocusIn>',  lambda e, sv=vs[key]: _raw_brl_sv(sv))
+                    if _brl_parse(defaults['valor']) != 0:
+                        _fmt_brl_sv(vs[key])
         self._serv_rows.append((row, vs))
+        self._update_serv_total(vs)
+
+    def _update_serv_total(self, vs):
+        try:
+            qtd = _brl_parse(vs['quantidade'].get())
+            val = _brl_parse(vs['valor'].get())
+            tot = qtd * val
+            vs['total'].set(fmt_brl(tot) if tot else '')
+        except Exception:
+            vs['total'].set('')
+        if hasattr(self, 'lbl_tp'):
+            self._calc()
 
     def _rem_serv_row(self):
         if len(self._serv_rows) > 1:
@@ -1594,12 +1630,6 @@ class App(tk.Tk):
                                  fields['total_texto'],fields['status']))
                 oid = cur.lastrowid
                 msg = f"Orcamento N°{num} criado."
-        except sqlite3.IntegrityError:
-            messagebox.showerror("Numero duplicado",
-                f"Ja existe um orcamento N°{self.fv_num.get().strip()} para este cliente.\n"
-                "Altere o numero e tente novamente.")
-            return None
-
             for p in pecas:
                 c.execute("""INSERT INTO orcamento_pecas
                              (orcamento_id,frota,codigo,descricao,unidade,ncm,quantidade,valor_unitario)
@@ -1608,11 +1638,15 @@ class App(tk.Tk):
                 c.execute("""INSERT INTO orcamento_servicos
                              (orcamento_id,descricao,unidade,quantidade,valor_unitario)
                              VALUES (?,?,?,?,?)""", (oid,)+s)
+        except sqlite3.IntegrityError:
+            messagebox.showerror("Numero duplicado",
+                f"Ja existe um orcamento N°{self.fv_num.get().strip()} para este cliente.\n"
+                "Altere o numero e tente novamente.")
+            return None
 
         messagebox.showinfo("Salvo", msg)
-        self._clear_form()
+        self._clear_form(ask=False)
         self._refresh_list()
-        self.nb.select(0)
         return oid
 
     def _save(self):
@@ -1883,6 +1917,8 @@ class App(tk.Tk):
         with get_db() as c:
             names = [r[0] for r in c.execute("SELECT nome FROM clientes ORDER BY nome").fetchall()]
         self._cb_cliente['values'] = names
+        if hasattr(self, '_cb_search_cliente'):
+            self._cb_search_cliente['values'] = [''] + names
 
     def _dlg_add_client(self):
         dlg = tk.Toplevel(self)
