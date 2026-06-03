@@ -2217,18 +2217,17 @@ class App(tk.Tk):
         ate_s = self.dv_ate.get().strip()
         vc_f  = self.dv_vence.get().strip()
 
+        month = datetime.now().strftime('%m/%Y')
+        today = datetime.now().date()
+
         with get_db() as c:
-            # Cards: totais globais (sem filtro)
-            stats = c.execute(
-                "SELECT status, COUNT(*), SUM(total_geral) FROM orcamentos GROUP BY status"
-            ).fetchall()
-            month = datetime.now().strftime('%m/%Y')
+            # Resumo do mes atual — sempre global (contexto fixo)
             md = c.execute(
                 "SELECT COUNT(*), SUM(total_geral) FROM orcamentos WHERE data LIKE ?",
                 (f'%/{month}',)
             ).fetchone()
 
-            # Lista: com filtro de cliente e status
+            # Busca base com filtros SQL (cliente e status)
             sql = """SELECT o.id, o.numero, c.nome, o.data, o.prazo_pagto,
                             o.status, o.total_geral
                      FROM orcamentos o JOIN clientes c ON c.id=o.cliente_id
@@ -2247,30 +2246,6 @@ class App(tk.Tk):
         # Atualiza combobox de clientes
         self._dash_cl_cb['values'] = ['Todos'] + clientes
 
-        # Cards globais
-        totals = {'A Receber':(0,0),'Pendente':(0,0),'Recebido':(0,0)}
-        grand_cnt, grand_tot = 0, 0.0
-        for row in stats:
-            st, cnt, tot = row[0], row[1], float(row[2] or 0)
-            totals[st] = (cnt, tot)
-            grand_cnt += cnt; grand_tot += tot
-
-        def sc(vl, cl, cnt, tot):
-            vl.config(text=fmt_brl(tot))
-            cl.config(text=f"{cnt} orcamento{'s' if cnt!=1 else ''}")
-
-        sc(self._dash_ar_val, self._dash_ar_cnt, *totals['A Receber'])
-        sc(self._dash_pd_val, self._dash_pd_cnt, *totals['Pendente'])
-        sc(self._dash_rc_val, self._dash_rc_cnt, *totals['Recebido'])
-        sc(self._dash_tt_val, self._dash_tt_cnt, grand_cnt, grand_tot)
-
-        mc, mt = (md[0] or 0), float(md[1] or 0)
-        self._dash_month_lbl.config(
-            text=f"Mes atual ({month}): {mc} orcamento{'s' if mc!=1 else ''}  |  "
-                 f"Total: {fmt_brl(mt)}  |  "
-                 f"A Receber: {totals['A Receber'][0]} orcamentos — {fmt_brl(totals['A Receber'][1])}"
-        )
-
         # Filtro por data (lado Python)
         def _pd(s):
             try: return datetime.strptime(s, '%d/%m/%Y')
@@ -2288,8 +2263,7 @@ class App(tk.Tk):
                 filtered.append(r)
             rows = filtered
 
-        # Filtro por vencimento
-        today = datetime.now().date()
+        # Filtro por vencimento (lado Python)
         if vc_f and vc_f != 'Todos':
             vf2 = []
             for r in rows:
@@ -2298,13 +2272,54 @@ class App(tk.Tk):
                 vd = self._calc_venc(r['data'], r['prazo_pagto'])
                 if not vd: continue
                 delta = (vd.date() - today).days
-                if   vc_f == 'Vencidos' and delta < 0:    vf2.append(r)
-                elif vc_f == 'Hoje'     and delta == 0:   vf2.append(r)
-                elif vc_f == '7 dias'   and 0 <= delta <= 7:  vf2.append(r)
-                elif vc_f == '30 dias'  and 0 <= delta <= 30: vf2.append(r)
+                if   vc_f == 'Vencidos' and delta < 0:         vf2.append(r)
+                elif vc_f == 'Hoje'     and delta == 0:         vf2.append(r)
+                elif vc_f == '7 dias'   and 0 <= delta <= 7:   vf2.append(r)
+                elif vc_f == '30 dias'  and 0 <= delta <= 30:  vf2.append(r)
             rows = vf2
 
-        # Preenche a árvore
+        # Cards calculados dos rows ja filtrados
+        totals = {'A Receber': [0, 0.0], 'Pendente': [0, 0.0], 'Recebido': [0, 0.0]}
+        grand_cnt, grand_tot = 0, 0.0
+        for r in rows:
+            st  = r['status']
+            tot = float(r['total_geral'] or 0)
+            if st in totals:
+                totals[st][0] += 1
+                totals[st][1] += tot
+            grand_cnt += 1
+            grand_tot += tot
+
+        def sc(vl, cl, cnt, tot):
+            vl.config(text=fmt_brl(tot))
+            cl.config(text=f"{cnt} orcamento{'s' if cnt!=1 else ''}")
+
+        sc(self._dash_ar_val, self._dash_ar_cnt, *totals['A Receber'])
+        sc(self._dash_pd_val, self._dash_pd_cnt, *totals['Pendente'])
+        sc(self._dash_rc_val, self._dash_rc_cnt, *totals['Recebido'])
+        sc(self._dash_tt_val, self._dash_tt_cnt, grand_cnt, grand_tot)
+
+        # Linha de resumo
+        mc, mt = (md[0] or 0), float(md[1] or 0)
+        has_filter = ((cl_f and cl_f != 'Todos') or (st_f and st_f != 'Todos') or
+                      de_dt or ate_dt or (vc_f and vc_f != 'Todos'))
+        if has_filter:
+            self._dash_month_lbl.config(
+                text=f"Filtrado: {grand_cnt} orcamento{'s' if grand_cnt!=1 else ''}  |  "
+                     f"Total: {fmt_brl(grand_tot)}  |  "
+                     f"A Receber: {totals['A Receber'][0]} orcamentos — "
+                     f"{fmt_brl(totals['A Receber'][1])}"
+                     f"     [Mes atual {month}: {mc} orc. — {fmt_brl(mt)}]"
+            )
+        else:
+            self._dash_month_lbl.config(
+                text=f"Mes atual ({month}): {mc} orcamento{'s' if mc!=1 else ''}  |  "
+                     f"Total: {fmt_brl(mt)}  |  "
+                     f"A Receber: {totals['A Receber'][0]} orcamentos — "
+                     f"{fmt_brl(totals['A Receber'][1])}"
+            )
+
+        # Preenche a arvore
         for i in self._dash_tree.get_children(): self._dash_tree.delete(i)
         for r in rows:
             vd = self._calc_venc(r['data'], r['prazo_pagto'])
