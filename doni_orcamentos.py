@@ -2118,7 +2118,7 @@ class App(tk.Tk):
         for cid, txt, w, anc in [
             ('id','ID',38,'center'), ('num','No',48,'center'),
             ('cliente','Cliente',210,'w'), ('data','Data',82,'center'),
-            ('vencimento','Vencimento',90,'center'), ('status','Status',88,'center'),
+            ('vencimento','Vencimento',158,'center'), ('status','Status',88,'center'),
             ('total','Total',105,'e'),
         ]:
             self._dash_tree.heading(cid, text=txt,
@@ -2323,17 +2323,27 @@ class App(tk.Tk):
         for i in self._dash_tree.get_children(): self._dash_tree.delete(i)
         for r in rows:
             vd = self._calc_venc(r['data'], r['prazo_pagto'])
-            venc_str = vd.strftime('%d/%m/%Y') if vd else '-'
             status = r['status']
-            if status == 'Recebido':
-                tag = 'recebido'
-            elif vd:
+            if vd:
                 delta = (vd.date() - today).days
-                if   delta < 0:       tag = 'vencido'
-                elif delta == 0:      tag = 'vence_hoje'
-                elif delta <= 7:      tag = 'vence_breve'
-                else:                 tag = 'normal'
+                base  = vd.strftime('%d/%m/%Y')
+                if status == 'Recebido':
+                    venc_str = base
+                    tag = 'recebido'
+                elif delta < 0:
+                    venc_str = f"{base} (há {abs(delta)}d)"
+                    tag = 'vencido'
+                elif delta == 0:
+                    venc_str = f"{base} (HOJE)"
+                    tag = 'vence_hoje'
+                elif delta <= 7:
+                    venc_str = f"{base} (em {delta}d)"
+                    tag = 'vence_breve'
+                else:
+                    venc_str = base
+                    tag = 'normal'
             else:
+                venc_str = '-'
                 tag = 'normal'
             self._dash_tree.insert('', 'end', tags=(tag,), values=(
                 r['id'], r['numero'], r['nome'], r['data'],
