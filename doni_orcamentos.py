@@ -122,6 +122,10 @@ def init_db():
                            AND cnpj_cpf IS NOT NULL AND cnpj_cpf!=''""")
         except Exception:
             pass
+        try:
+            c.execute("ALTER TABLE orcamentos ADD COLUMN observacao TEXT DEFAULT ''")
+        except Exception:
+            pass
 
 def next_numero(cliente_id):
     with get_db() as c:
@@ -310,6 +314,14 @@ def gerar_excel(orc_id):
     c21.font  = Font(name='Arial', size=10, color='FFFFFF')
     c21.fill  = BLK
     c21.number_format = 'R$ #,##0.00'
+
+    obs_text = str(orc['observacao'] or '').strip() if orc['observacao'] else ''
+    if obs_text:
+        ws.merge_cells('D22:K24')
+        obs_cell = ws['D22']
+        obs_cell.value = f'Obs.: {obs_text}'
+        obs_cell.font  = Font(name='Arial', size=8, italic=True)
+        obs_cell.alignment = Alignment(horizontal='left', vertical='top', wrap_text=True)
 
     ws.merge_cells('D26:F26')
     c26 = ws['D26']; c26.font = wbf; c26.fill = BLK
@@ -626,6 +638,26 @@ def gerar_pdf(orc_id):
     ]))
     story.append(st)
     story.append(Spacer(1, 3*mm))
+
+    # 4b. OBSERVACAO (opcional)
+    obs_text = str(orc['observacao'] or '').strip() if orc['observacao'] else ''
+    if obs_text:
+        obs_tbl = Table(
+            [[P('Obs.:', bold=True, size=8, color=DGREY),
+              P(obs_text, size=8, italic=True)]],
+            colWidths=[18*mm, PAGE_W - 18*mm]
+        )
+        obs_tbl.setStyle(TableStyle([
+            ('VALIGN',       (0,0),(-1,-1), 'TOP'),
+            ('TOPPADDING',   (0,0),(-1,-1), 5),
+            ('BOTTOMPADDING',(0,0),(-1,-1), 5),
+            ('LEFTPADDING',  (0,0),(-1,-1), 6),
+            ('RIGHTPADDING', (0,0),(-1,-1), 6),
+            ('BACKGROUND',   (0,0),(-1,-1), BGCELL),
+            ('BOX',          (0,0),(-1,-1), 0.5, MGREY),
+        ]))
+        story.append(obs_tbl)
+        story.append(Spacer(1, 3*mm))
 
     # 5. TOTAL GERAL
     grand     = total_p + total_s
@@ -1212,6 +1244,13 @@ class App(tk.Tk):
         self._build_pecas_section(parent)
         self._build_servicos_section(parent)
 
+        obs_f = tk.LabelFrame(parent, text=" Observacao ", bg=STYLE_BG, font=('Arial',9,'bold'))
+        obs_f.pack(fill='x', padx=14, pady=6)
+        self._txt_obs = tk.Text(obs_f, height=3, font=('Arial', 9), wrap='word',
+                                relief='flat', bd=1, bg='white', padx=4, pady=4,
+                                highlightthickness=1, highlightbackground=CLR_BORDER)
+        self._txt_obs.pack(fill='x', expand=True, padx=6, pady=(4, 6))
+
         tf = tk.LabelFrame(parent, text=" Totais ", bg=STYLE_BG, font=('Arial',9,'bold'))
         tf.pack(fill='x', padx=14, pady=6)
 
@@ -1580,6 +1619,7 @@ class App(tk.Tk):
             'prazo_entrega' : self.fv_entrega.get().strip(),
             'frete'         : self.fv_frete.get().strip(),
             'garantia'      : self.fv_garantia.get().strip(),
+            'observacao'    : self._txt_obs.get('1.0', 'end-1c').strip(),
             'total_pecas'   : tp,
             'total_servicos': ts,
             'total_geral'   : tg,
@@ -1609,11 +1649,12 @@ class App(tk.Tk):
                               (self._edit_id,)).fetchone()[0])
                 c.execute("""UPDATE orcamentos SET numero=?,data=?,os_numero=?,prazo_pagto=?,
                              prazo_entrega=?,frete=?,garantia=?,total_pecas=?,total_servicos=?,
-                             total_geral=?,total_texto=?,status=? WHERE id=?""",
+                             total_geral=?,total_texto=?,status=?,observacao=? WHERE id=?""",
                           (num,fields['data'],fields['os_numero'],fields['prazo_pagto'],
                            fields['prazo_entrega'],fields['frete'],fields['garantia'],
                            fields['total_pecas'],fields['total_servicos'],fields['total_geral'],
-                           fields['total_texto'],fields['status'], self._edit_id))
+                           fields['total_texto'],fields['status'],fields['observacao'],
+                           self._edit_id))
                 c.execute("DELETE FROM orcamento_pecas    WHERE orcamento_id=?", (self._edit_id,))
                 c.execute("DELETE FROM orcamento_servicos WHERE orcamento_id=?", (self._edit_id,))
                 oid = self._edit_id
@@ -1622,12 +1663,13 @@ class App(tk.Tk):
                 num = _parse_num(next_numero(cid))
                 cur = c.execute("""INSERT INTO orcamentos
                                    (cliente_id,numero,data,os_numero,prazo_pagto,prazo_entrega,
-                                    frete,garantia,total_pecas,total_servicos,total_geral,total_texto,status)
-                                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                    frete,garantia,total_pecas,total_servicos,total_geral,
+                                    total_texto,status,observacao)
+                                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                                 (cid,num,fields['data'],fields['os_numero'],fields['prazo_pagto'],
                                  fields['prazo_entrega'],fields['frete'],fields['garantia'],
                                  fields['total_pecas'],fields['total_servicos'],fields['total_geral'],
-                                 fields['total_texto'],fields['status']))
+                                 fields['total_texto'],fields['status'],fields['observacao']))
                 oid = cur.lastrowid
                 msg = f"Orcamento N°{num} criado."
             for p in pecas:
@@ -1722,6 +1764,10 @@ class App(tk.Tk):
         self.fv_frete.set(orc['frete'])
         self.fv_garantia.set(orc['garantia'] or '90 DIAS')
         self.fv_extenso.set(orc['total_texto'] or '')
+        self._txt_obs.delete('1.0', 'end')
+        obs = orc['observacao'] if orc['observacao'] else ''
+        if obs:
+            self._txt_obs.insert('1.0', obs)
 
         self._clear_pecas_rows()
         for p in pecs:
@@ -1747,6 +1793,7 @@ class App(tk.Tk):
         self.fv_os.set('');      self.fv_num.set('');      self.fv_status.set('Pendente')
         self.fv_pagto.set('30 DIAS'); self.fv_entrega.set('10 DIAS')
         self.fv_frete.set('SEM FRETE'); self.fv_garantia.set('90 DIAS'); self.fv_extenso.set('')
+        self._txt_obs.delete('1.0', 'end')
 
         self._clear_pecas_rows()
         for _ in range(10): self._add_peca_row()
