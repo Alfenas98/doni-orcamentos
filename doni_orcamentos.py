@@ -934,6 +934,14 @@ class App(tk.Tk):
         ttk.Button(row, text="Pesquisar", command=self._refresh_list).pack(side='left', padx=4)
         ttk.Button(row, text="Limpar",    command=self._clear_search).pack(side='left')
 
+        # Segunda linha de pesquisa — busca por descricao
+        row2 = tk.Frame(sf, bg=STYLE_BG)
+        row2.pack(fill='x', padx=10, pady=(0,6))
+        tk.Label(row2, text="Descricao:", bg=STYLE_BG).pack(side='left')
+        self.sv_desc = tk.StringVar()
+        ttk.Entry(row2, textvariable=self.sv_desc, width=40).pack(side='left', padx=(3,10))
+        ttk.Button(row2, text="Pesquisar", command=self._refresh_list).pack(side='left', padx=4)
+
         # area principal: treeview + painel de botoes
         main = tk.Frame(t, bg=STYLE_BG)
         main.pack(fill='both', expand=True, padx=10, pady=(0,8))
@@ -1041,6 +1049,17 @@ class App(tk.Tk):
             q += " AND o.data LIKE ?"; p.append(f'%{self.sv_data.get().strip()}%')
         if self.sv_status.get() != 'Todos':
             q += " AND o.status=?"; p.append(self.sv_status.get())
+        desc_txt = self.sv_desc.get().strip()
+        if desc_txt:
+            q += """ AND (
+                EXISTS (SELECT 1 FROM orcamento_pecas op WHERE op.orcamento_id=o.id
+                        AND (op.descricao LIKE ? OR op.codigo LIKE ?))
+                OR EXISTS (SELECT 1 FROM orcamento_servicos os WHERE os.orcamento_id=o.id
+                           AND os.descricao LIKE ?)
+                OR o.observacao LIKE ?
+            )"""
+            like = f'%{desc_txt}%'
+            p += [like, like, like, like]
         q += " ORDER BY o.id DESC"
 
         with get_db() as c:
@@ -1078,6 +1097,7 @@ class App(tk.Tk):
         self.sv_cliente.set(''); self.sv_num.set('')
         self.sv_data.set(''); self.sv_status.set('Todos')
         self.sv_de.set('');   self.sv_ate.set('')
+        self.sv_desc.set('')
         self._refresh_list()
 
     def _selected_id(self):
