@@ -1357,6 +1357,7 @@ class App(tk.Tk):
         self._edit_id = None
 
         canvas = tk.Canvas(t, bg=STYLE_BG, highlightthickness=0)
+        self._form_canvas = canvas          # ref para reset de scroll em _load_form
         vsb    = ttk.Scrollbar(t, orient='vertical', command=canvas.yview)
         canvas.configure(yscrollcommand=vsb.set)
         vsb.pack(side='right', fill='y')
@@ -1982,6 +1983,10 @@ class App(tk.Tk):
         while len(self._serv_rows) < 3: self._add_serv_row()
 
         self._calc()
+        # Volta o canvas ao topo para que peças (inicio do form) fiquem visíveis.
+        # Sem isso, se o usuário tinha rolado o form para baixo antes, ao reabrir
+        # para editar as peças sumiam acima da área visível enquanto serviços ficavam.
+        self._form_canvas.yview_moveto(0)
 
     def _clear_form(self, ask=True):
         if ask and self._edit_id and \
@@ -2001,6 +2006,9 @@ class App(tk.Tk):
         for _ in range(3): self._add_serv_row()
 
         self._calc()
+        # Reset do scroll para que "Novo Orçamento" sempre comece do topo
+        if hasattr(self, '_form_canvas'):
+            self._form_canvas.yview_moveto(0)
 
     # ─────────────────────────────────────────────────────────────────────────
     # TAB 3 — clientes
