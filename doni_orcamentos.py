@@ -998,11 +998,12 @@ class App(tk.Tk):
         tree_frame = tk.Frame(main, bg=STYLE_BG)
         tree_frame.pack(side='left', fill='both', expand=True)
 
-        cols = ('id','num','cliente','data','os','total','status')
+        cols = ('id','num','cliente','data','os','total','recebido','status')
         self.tree = ttk.Treeview(tree_frame, columns=cols, show='headings', selectmode='browse')
         heads = [('id','ID',50,'center'),('num','No Orc.',70,'center'),
                  ('cliente','Cliente',240,'w'),('data','Data',100,'center'),
                  ('os','OS',100,'center'),('total','Total',120,'e'),
+                 ('recebido','Vlr Recebido',110,'e'),
                  ('status','Status',90,'center')]
         for cid,txt,w,anc in heads:
             self.tree.heading(cid, text=txt, command=lambda c=cid: self._sort_tree(c))
@@ -1057,7 +1058,8 @@ class App(tk.Tk):
         for i in self.tree.get_children():
             self.tree.delete(i)
 
-        q = """SELECT o.id,o.numero,c.nome,o.data,o.os_numero,o.total_geral,o.status
+        q = """SELECT o.id,o.numero,c.nome,o.data,o.os_numero,o.total_geral,
+                      COALESCE(o.valor_recebido,0) as valor_recebido,o.status
                FROM orcamentos o JOIN clientes c ON c.id=o.cliente_id WHERE 1=1"""
         p = []
         if self.sv_cliente.get().strip():
@@ -1104,10 +1106,19 @@ class App(tk.Tk):
             rows = filtered
 
         for r in rows:
+            vr     = float(r['valor_recebido'] or 0)
+            tot    = float(r['total_geral']    or 0)
+            status = r['status']
+            # auto-correct status when fully paid
+            if vr >= tot > 0 and status != 'Recebido':
+                with get_db() as c:
+                    c.execute("UPDATE orcamentos SET status='Recebido' WHERE id=?", (r['id'],))
+                status = 'Recebido'
             self.tree.insert('', 'end',
                 values=(r['id'], r['numero'], r['nome'], r['data'],
-                        r['os_numero'] or '-', fmt_brl(r['total_geral']), r['status']),
-                tags=(r['status'],))
+                        r['os_numero'] or '-', fmt_brl(tot),
+                        fmt_brl(vr) if vr else 'R$ 0,00', status),
+                tags=(status,))
 
         # atualiza painel financeiro
         try: self._refresh_dash()
@@ -1934,9 +1945,12 @@ class App(tk.Tk):
             pecs = c.execute("SELECT * FROM orcamento_pecas    WHERE orcamento_id=?", (oid,)).fetchall()
             sevs = c.execute("SELECT * FROM orcamento_servicos WHERE orcamento_id=?", (oid,)).fetchall()
 
-        self._clear_form(ask=False)
+        # Define edit_id ANTES de setar fv_cliente para que o trace _suggest_numero
+        # detecte que estamos em modo de edicao e nao sobrescreva o numero.
         self._edit_id = oid
 
+        # Reset dos campos sem chamar _clear_form (que recriaria as linhas desnecessariamente
+        # para logo em seguida destrui-las de novo — esse duplo-rebuild apagava as pecas).
         self.fv_cliente.set(orc['nome'])
         self.fv_data.set(orc['data'])
         self.fv_os.set(orc['os_numero'] or '')
@@ -1952,6 +1966,7 @@ class App(tk.Tk):
         if obs:
             self._txt_obs.insert('1.0', obs)
 
+        # Reconstroi pecas uma unica vez (sem duplo-clear)
         self._clear_pecas_rows()
         for p in pecs:
             self._add_peca_row(p['frota'] or '', p['codigo'] or '', p['descricao'],
@@ -1959,6 +1974,7 @@ class App(tk.Tk):
                                p['quantidade'], p['valor_unitario'])
         while len(self._pecas_rows) < 10: self._add_peca_row()
 
+        # Reconstroi servicos uma unica vez (sem duplo-clear)
         self._clear_serv_rows()
         for s in sevs:
             self._add_serv_row(s['descricao'], s['unidade'] or 'SV',
@@ -2239,31 +2255,44 @@ class App(tk.Tk):
         rf = tk.Frame(ff, bg=STYLE_BG)
         rf.pack(fill='x', padx=8, pady=6)
 
+        _auto = lambda e=None: self._refresh_dash()
+
         tk.Label(rf, text="Cliente:", bg=STYLE_BG, font=('Arial',8)).grid(row=0, column=0, padx=(0,3), sticky='w')
         self.dv_cliente = tk.StringVar(value='Todos')
         self._dash_cl_cb = ttk.Combobox(rf, textvariable=self.dv_cliente, width=22, state='readonly')
         self._dash_cl_cb['values'] = ['Todos']
         self._dash_cl_cb.grid(row=0, column=1, padx=(0,12), sticky='w')
+        self._dash_cl_cb.bind('<<ComboboxSelected>>', _auto)
 
         tk.Label(rf, text="Status:", bg=STYLE_BG, font=('Arial',8)).grid(row=0, column=2, padx=(0,3), sticky='w')
         self.dv_dstatus = tk.StringVar(value='Todos')
-        ttk.Combobox(rf, textvariable=self.dv_dstatus, width=13,
+        _cb_status = ttk.Combobox(rf, textvariable=self.dv_dstatus, width=13,
                      values=['Todos','A Receber','Pendente','Recebido'],
-                     state='readonly').grid(row=0, column=3, padx=(0,12), sticky='w')
+                     state='readonly')
+        _cb_status.grid(row=0, column=3, padx=(0,12), sticky='w')
+        _cb_status.bind('<<ComboboxSelected>>', _auto)
 
         tk.Label(rf, text="De:", bg=STYLE_BG, font=('Arial',8)).grid(row=0, column=4, padx=(0,3), sticky='w')
         self.dv_de = tk.StringVar()
-        ttk.Entry(rf, textvariable=self.dv_de, width=10).grid(row=0, column=5, padx=(0,6), sticky='w')
+        _ent_de = ttk.Entry(rf, textvariable=self.dv_de, width=10)
+        _ent_de.grid(row=0, column=5, padx=(0,6), sticky='w')
+        _ent_de.bind('<Return>',   _auto)
+        _ent_de.bind('<FocusOut>', _auto)
 
         tk.Label(rf, text="Ate:", bg=STYLE_BG, font=('Arial',8)).grid(row=0, column=6, padx=(0,3), sticky='w')
         self.dv_ate = tk.StringVar()
-        ttk.Entry(rf, textvariable=self.dv_ate, width=10).grid(row=0, column=7, padx=(0,12), sticky='w')
+        _ent_ate = ttk.Entry(rf, textvariable=self.dv_ate, width=10)
+        _ent_ate.grid(row=0, column=7, padx=(0,12), sticky='w')
+        _ent_ate.bind('<Return>',   _auto)
+        _ent_ate.bind('<FocusOut>', _auto)
 
         tk.Label(rf, text="Vence em:", bg=STYLE_BG, font=('Arial',8)).grid(row=0, column=8, padx=(0,3), sticky='w')
         self.dv_vence = tk.StringVar(value='Todos')
-        ttk.Combobox(rf, textvariable=self.dv_vence, width=13,
+        _cb_vence = ttk.Combobox(rf, textvariable=self.dv_vence, width=13,
                      values=['Todos','Vencidos','Hoje','7 dias','30 dias'],
-                     state='readonly').grid(row=0, column=9, padx=(0,12), sticky='w')
+                     state='readonly')
+        _cb_vence.grid(row=0, column=9, padx=(0,12), sticky='w')
+        _cb_vence.bind('<<ComboboxSelected>>', _auto)
 
         ttk.Button(rf, text="Filtrar",  command=self._refresh_dash).grid(row=0, column=10, padx=(0,4))
         ttk.Button(rf, text="Limpar",   command=self._dash_limpar_filtros).grid(row=0, column=11)
@@ -2480,20 +2509,27 @@ class App(tk.Tk):
             rows = vf2
 
         # Cards calculados dos rows ja filtrados
-        totals = {'A Receber': [0, 0.0], 'Pendente': [0, 0.0], 'Recebido': [0, 0.0]}
+        # "Recebido" = soma de TODO valor_recebido (parcial + quitado)
+        # "A Receber"/"Pendente" = soma dos saldos (total - recebido) pelo status
+        recebido_sum = 0.0
+        ar_cnt, ar_sum = 0, 0.0
+        pd_cnt, pd_sum = 0, 0.0
+        rc_cnt = 0
         grand_cnt, grand_tot = 0, 0.0
         for r in rows:
             st  = r['status']
             tot = float(r['total_geral'] or 0)
             vr  = float(r['valor_recebido'] if 'valor_recebido' in r.keys() else 0)
-            # Para A Receber e Pendente usa saldo; para Recebido usa total
-            if st == 'Recebido':
-                card_val = tot
-            else:
-                card_val = max(0.0, tot - vr)
-            if st in totals:
-                totals[st][0] += 1
-                totals[st][1] += card_val
+            saldo = max(0.0, tot - vr)
+            recebido_sum += vr          # sempre soma o que foi recebido
+            if st == 'A Receber':
+                ar_cnt  += 1
+                ar_sum  += saldo
+            elif st == 'Pendente':
+                pd_cnt  += 1
+                pd_sum  += saldo
+            elif st == 'Recebido':
+                rc_cnt  += 1
             grand_cnt += 1
             grand_tot += tot
 
@@ -2501,9 +2537,9 @@ class App(tk.Tk):
             vl.config(text=fmt_brl(tot))
             cl.config(text=f"{cnt} orcamento{'s' if cnt!=1 else ''}")
 
-        sc(self._dash_ar_val, self._dash_ar_cnt, *totals['A Receber'])
-        sc(self._dash_pd_val, self._dash_pd_cnt, *totals['Pendente'])
-        sc(self._dash_rc_val, self._dash_rc_cnt, *totals['Recebido'])
+        sc(self._dash_ar_val, self._dash_ar_cnt, ar_cnt, ar_sum)
+        sc(self._dash_pd_val, self._dash_pd_cnt, pd_cnt, pd_sum)
+        sc(self._dash_rc_val, self._dash_rc_cnt, rc_cnt, recebido_sum)
         sc(self._dash_tt_val, self._dash_tt_cnt, grand_cnt, grand_tot)
 
         # Linha de resumo
@@ -2514,16 +2550,15 @@ class App(tk.Tk):
             self._dash_month_lbl.config(
                 text=f"Filtrado: {grand_cnt} orcamento{'s' if grand_cnt!=1 else ''}  |  "
                      f"Total: {fmt_brl(grand_tot)}  |  "
-                     f"A Receber: {totals['A Receber'][0]} orcamentos — "
-                     f"{fmt_brl(totals['A Receber'][1])}"
+                     f"Recebido: {fmt_brl(recebido_sum)}  |  "
+                     f"A Receber: {ar_cnt} orcamentos — {fmt_brl(ar_sum)}"
                      f"     [Mes atual {month}: {mc} orc. — {fmt_brl(mt)}]"
             )
         else:
             self._dash_month_lbl.config(
                 text=f"Mes atual ({month}): {mc} orcamento{'s' if mc!=1 else ''}  |  "
                      f"Total: {fmt_brl(mt)}  |  "
-                     f"A Receber: {totals['A Receber'][0]} orcamentos — "
-                     f"{fmt_brl(totals['A Receber'][1])}"
+                     f"A Receber: {ar_cnt} orcamentos — {fmt_brl(ar_sum)}"
             )
 
         # Preenche a arvore
