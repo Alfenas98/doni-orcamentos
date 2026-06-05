@@ -1210,6 +1210,7 @@ class App(tk.Tk):
         vals = self.tree.item(self.tree.selection()[0])['values']
         if not messagebox.askyesno("Confirmar", f"Excluir orcamento N°{vals[1]} - {vals[2]}?"): return
         with get_db() as c:
+            c.execute("DELETE FROM pagamentos         WHERE orcamento_id=?", (oid,))
             c.execute("DELETE FROM orcamento_pecas    WHERE orcamento_id=?", (oid,))
             c.execute("DELETE FROM orcamento_servicos WHERE orcamento_id=?", (oid,))
             c.execute("DELETE FROM orcamentos         WHERE id=?",           (oid,))
@@ -1915,6 +1916,7 @@ class App(tk.Tk):
         if not messagebox.askyesno("Confirmar exclusao",
                 f"Excluir orcamento N°{r[0]} - {r[1]}?\nEssa acao nao pode ser desfeita."): return
         with get_db() as c:
+            c.execute("DELETE FROM pagamentos         WHERE orcamento_id=?", (self._edit_id,))
             c.execute("DELETE FROM orcamento_pecas    WHERE orcamento_id=?", (self._edit_id,))
             c.execute("DELETE FROM orcamento_servicos WHERE orcamento_id=?", (self._edit_id,))
             c.execute("DELETE FROM orcamentos         WHERE id=?",           (self._edit_id,))
@@ -2123,6 +2125,7 @@ class App(tk.Tk):
             ids = [r[0] for r in c.execute(
                 "SELECT id FROM orcamentos WHERE cliente_id=?", (cid,)).fetchall()]
             for bid in ids:
+                c.execute("DELETE FROM pagamentos         WHERE orcamento_id=?", (bid,))
                 c.execute("DELETE FROM orcamento_pecas    WHERE orcamento_id=?", (bid,))
                 c.execute("DELETE FROM orcamento_servicos WHERE orcamento_id=?", (bid,))
             c.execute("DELETE FROM orcamentos WHERE cliente_id=?", (cid,))
@@ -2402,7 +2405,7 @@ class App(tk.Tk):
         try:
             dt = datetime.strptime(data_str, '%d/%m/%Y')
             m = re.search(r'\d+', str(prazo_str or '30'))
-            days = int(m.group()) if m else 30
+            days = int(m.group()) if m else 0   # 'A VISTA' e similares sem numero = 0 dias
             return dt + timedelta(days=days)
         except:
             return None
