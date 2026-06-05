@@ -126,6 +126,22 @@ def init_db():
             c.execute("ALTER TABLE orcamentos ADD COLUMN observacao TEXT DEFAULT ''")
         except Exception:
             pass
+        # Feature: baixa de pagamentos
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS pagamentos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            orcamento_id INTEGER NOT NULL,
+            data_pagamento TEXT NOT NULL,
+            forma_pagamento TEXT NOT NULL,
+            valor REAL NOT NULL,
+            obs TEXT DEFAULT '',
+            FOREIGN KEY (orcamento_id) REFERENCES orcamentos(id)
+        );
+        """)
+        try:
+            c.execute("ALTER TABLE orcamentos ADD COLUMN valor_recebido REAL DEFAULT 0")
+        except Exception:
+            pass
 
 def next_numero(cliente_id):
     with get_db() as c:
@@ -938,6 +954,7 @@ class App(tk.Tk):
         tk.Frame(bp, bg=CLR_BORDER, height=1).pack(fill='x', pady=6)
         abtn("  Editar",           self._edit_budget)
         abtn("  Duplicar",         self._duplicate_budget)
+        abtn("  Receber/Baixar",   self._dlg_baixa, '#1b5e20').config(fg='white', activeforeground='white', activebackground='#2e7d32')
         abtn("  Gerar Excel",      self._gen_excel)
         abtn("  Abrir Excel",      self._open_excel)
         abtn("  Gerar PDF",        self._gen_pdf)
@@ -987,6 +1004,7 @@ class App(tk.Tk):
         m = tk.Menu(self, tearoff=0)
         m.add_command(label="  Editar",           command=self._edit_budget)
         m.add_command(label="  Duplicar",         command=self._duplicate_budget)
+        m.add_command(label="  Receber/Baixar",   command=self._dlg_baixa)
         m.add_command(label="  Gerar Excel",      command=self._gen_excel)
         m.add_command(label="  Abrir Excel",      command=self._open_excel)
         m.add_command(label="  Gerar PDF",        command=self._gen_pdf)
@@ -1155,6 +1173,127 @@ class App(tk.Tk):
             c.execute("DELETE FROM orcamento_servicos WHERE orcamento_id=?", (oid,))
             c.execute("DELETE FROM orcamentos         WHERE id=?",           (oid,))
         self._refresh_list()
+
+    def _dlg_baixa(self):
+        oid = self._selected_id()
+        if not oid: return
+
+        with get_db() as c:
+            orc = c.execute(
+                """SELECT o.*, cl.nome as cnome FROM orcamentos o
+                   JOIN clientes cl ON cl.id=o.cliente_id WHERE o.id=?""",
+                (oid,)).fetchone()
+            hist = c.execute(
+                """SELECT * FROM pagamentos WHERE orcamento_id=? ORDER BY id""",
+                (oid,)).fetchall()
+
+        if not orc: return
+
+        total_geral   = float(orc['total_geral'] or 0)
+        valor_recebido = float(orc['valor_recebido'] or 0)
+        saldo         = max(0.0, total_geral - valor_recebido)
+
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Baixa — Orc. N° {orc['numero']} — {orc['cnome']}")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.configure(bg=STYLE_BG)
+
+        # ── Resumo ──────────────────────────────────────────────────────────
+        res_f = tk.LabelFrame(dlg, text=" Resumo ", bg=STYLE_BG, font=('Arial',9,'bold'))
+        res_f.pack(fill='x', padx=12, pady=(10,4))
+
+        def row_res(label, value, fg='#333'):
+            f = tk.Frame(res_f, bg=STYLE_BG); f.pack(fill='x', padx=10, pady=2)
+            tk.Label(f, text=label, bg=STYLE_BG, width=18, anchor='w').pack(side='left')
+            tk.Label(f, text=value, bg=STYLE_BG, fg=fg, font=('Arial',9,'bold')).pack(side='left')
+
+        row_res("Total do Orcamento:", fmt_brl(total_geral))
+        row_res("Ja Recebido:",        fmt_brl(valor_recebido), '#2e7d32')
+        row_res("Saldo a Receber:",    fmt_brl(saldo),
+                '#c62828' if saldo > 0 else '#2e7d32')
+
+        # ── Novo Pagamento ───────────────────────────────────────────────────
+        np_f = tk.LabelFrame(dlg, text=" Novo Pagamento ", bg=STYLE_BG, font=('Arial',9,'bold'))
+        np_f.pack(fill='x', padx=12, pady=4)
+
+        sv_valor = tk.StringVar(value=fmt_brl(saldo))
+        sv_data  = tk.StringVar(value=datetime.now().strftime('%d/%m/%Y'))
+        sv_forma = tk.StringVar(value='PIX')
+        sv_obs   = tk.StringVar()
+
+        def nr(lbl_txt, widget_fn):
+            f = tk.Frame(np_f, bg=STYLE_BG); f.pack(fill='x', padx=10, pady=3)
+            tk.Label(f, text=lbl_txt, bg=STYLE_BG, width=12, anchor='w').pack(side='left')
+            widget_fn(f)
+            return f
+
+        nr("Valor:", lambda f: ttk.Entry(f, textvariable=sv_valor, width=18).pack(side='left', padx=4))
+
+        def _data_row(f):
+            ttk.Entry(f, textvariable=sv_data, width=12).pack(side='left', padx=(4,1))
+            ttk.Button(f, text="📅", width=3,
+                       command=lambda: self._open_calendar(sv_data)).pack(side='left', padx=(0,4))
+        nr("Data:", _data_row)
+
+        nr("Forma:", lambda f: ttk.Combobox(f, textvariable=sv_forma, width=16, state='readonly',
+           values=['PIX','Dinheiro','Boleto','Cartao','Transferencia','Cheque']).pack(side='left', padx=4))
+        nr("Obs:", lambda f: ttk.Entry(f, textvariable=sv_obs, width=40).pack(side='left', padx=4))
+
+        # ── Historico ───────────────────────────────────────────────────────
+        hf = tk.LabelFrame(dlg, text=" Historico de Pagamentos ", bg=STYLE_BG, font=('Arial',9,'bold'))
+        hf.pack(fill='x', padx=12, pady=4)
+
+        h_cols = ('data','forma','valor','obs')
+        h_tree = ttk.Treeview(hf, columns=h_cols, show='headings', height=4)
+        for cid, txt, w in [('data','Data',90),('forma','Forma',100),
+                             ('valor','Valor',110),('obs','Obs',250)]:
+            h_tree.heading(cid, text=txt)
+            h_tree.column(cid, width=w, anchor='center' if cid!='obs' else 'w')
+        h_tree.pack(fill='x', padx=6, pady=6)
+
+        for h in hist:
+            h_tree.insert('','end', values=(
+                h['data_pagamento'], h['forma_pagamento'],
+                fmt_brl(h['valor']), h['obs'] or ''))
+
+        # ── Botoes ──────────────────────────────────────────────────────────
+        bf = tk.Frame(dlg, bg=STYLE_BG)
+        bf.pack(fill='x', padx=12, pady=(4,10))
+
+        def _confirmar():
+            val = _brl_parse(sv_valor.get())
+            if val <= 0:
+                messagebox.showerror("Erro", "Valor deve ser maior que zero.", parent=dlg)
+                return
+            dt = sv_data.get().strip()
+            if not dt:
+                messagebox.showerror("Erro", "Informe a data.", parent=dlg)
+                return
+            with get_db() as c:
+                c.execute("""INSERT INTO pagamentos
+                             (orcamento_id, data_pagamento, forma_pagamento, valor, obs)
+                             VALUES (?,?,?,?,?)""",
+                          (oid, dt, sv_forma.get(), val, sv_obs.get().strip()))
+                novo_recebido = valor_recebido + val
+                novo_status   = 'Recebido' if novo_recebido >= total_geral else orc['status']
+                c.execute("""UPDATE orcamentos SET valor_recebido=?, status=? WHERE id=?""",
+                          (novo_recebido, novo_status, oid))
+            dlg.destroy()
+            self._refresh_list()
+            self._refresh_dash()
+            messagebox.showinfo("Baixa registrada",
+                f"Pagamento de {fmt_brl(val)} registrado com sucesso!")
+
+        tk.Button(bf, text="Confirmar Baixa", font=('Arial',9,'bold'),
+                  bg='#1b5e20', fg='white', relief='flat', padx=10, pady=5,
+                  activebackground='#2e7d32', cursor='hand2',
+                  command=_confirmar).pack(side='left', padx=4)
+        ttk.Button(bf, text="Cancelar", command=dlg.destroy).pack(side='left', padx=4)
+
+        dlg.update_idletasks()
+        dlg.geometry(f'+{self.winfo_x()+200}+{self.winfo_y()+150}')
 
     # ─────────────────────────────────────────────────────────────────────────
     # TAB 2 — formulario novo/editar
@@ -2229,7 +2368,8 @@ class App(tk.Tk):
 
             # Busca base com filtros SQL (cliente e status)
             sql = """SELECT o.id, o.numero, c.nome, o.data, o.prazo_pagto,
-                            o.status, o.total_geral
+                            o.status, o.total_geral,
+                            COALESCE(o.valor_recebido, 0) as valor_recebido
                      FROM orcamentos o JOIN clientes c ON c.id=o.cliente_id
                      WHERE 1=1"""
             params = []
@@ -2284,9 +2424,15 @@ class App(tk.Tk):
         for r in rows:
             st  = r['status']
             tot = float(r['total_geral'] or 0)
+            vr  = float(r['valor_recebido'] if 'valor_recebido' in r.keys() else 0)
+            # Para A Receber e Pendente usa saldo; para Recebido usa total
+            if st == 'Recebido':
+                card_val = tot
+            else:
+                card_val = max(0.0, tot - vr)
             if st in totals:
                 totals[st][0] += 1
-                totals[st][1] += tot
+                totals[st][1] += card_val
             grand_cnt += 1
             grand_tot += tot
 
