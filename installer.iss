@@ -1,12 +1,12 @@
 [Setup]
 AppName=Doni Radiadores - Gerador de Orcamentos
-AppVersion=1.2
+AppVersion=1.3
 AppPublisher=Doni Radiadores LTDA-ME
 DefaultDirName={autopf}\DoniOrcamentos
 DefaultGroupName=Doni Radiadores
 AllowNoIcons=yes
 OutputDir=C:\Users\joaoa\Desktop\CLAUDE\installer_output
-OutputBaseFilename=DoniOrcamentos_Setup_v1.2
+OutputBaseFilename=DoniOrcamentos_Setup_v1.3
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
