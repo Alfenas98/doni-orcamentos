@@ -31,6 +31,8 @@ else:
 DATA_DIR    = BASE_DIR / "data"
 CLIENTS_DIR = DATA_DIR / "clientes"
 DB_PATH     = DATA_DIR / "orcamentos.db"
+BACKUP_DIR  = DATA_DIR / "backups"
+MAX_BACKUPS = 10
 
 # Diretório de assets (funciona em dev e empacotado pelo PyInstaller)
 # PyInstaller 6.x coloca datas em sys._MEIPASS (_internal/) em onedir e onefile
@@ -44,6 +46,23 @@ else:
 def ensure_dirs():
     for d in (BASE_DIR, DATA_DIR, CLIENTS_DIR):
         d.mkdir(exist_ok=True)
+
+def backup_db():
+    try:
+        BACKUP_DIR.mkdir(exist_ok=True)
+        import shutil
+        ts   = datetime.now().strftime('%Y%m%d_%H%M%S')
+        dest = BACKUP_DIR / f"orcamentos_{ts}.db"
+        if DB_PATH.exists():
+            shutil.copy2(str(DB_PATH), str(dest))
+        # Manter somente MAX_BACKUPS arquivos
+        bkps = sorted(BACKUP_DIR.glob("orcamentos_*.db"))
+        for old in bkps[:-MAX_BACKUPS]:
+            try: old.unlink()
+            except: pass
+        return str(dest)
+    except Exception:
+        return None
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
@@ -769,6 +788,7 @@ class App(tk.Tk):
         self.minsize(1100, 650)
         self.configure(bg=STYLE_BG)
         ensure_dirs(); init_db()
+        backup_db()  # backup silencioso ao iniciar
         self._setup_style()
         try:
             self.iconbitmap(str(_ASSET_DIR / 'doni_icon.ico'))
@@ -1849,6 +1869,7 @@ class App(tk.Tk):
         messagebox.showinfo("Salvo", msg)
         self._clear_form(ask=False)
         self._refresh_list()
+        backup_db()  # backup silencioso apos salvar
         return oid
 
     def _save(self):
@@ -2207,6 +2228,7 @@ class App(tk.Tk):
         tk.Label(hf, text="Painel Financeiro", bg=CLR_NAVY, fg='white',
                  font=('Arial',12,'bold')).pack(side='left', padx=15, pady=8)
         ttk.Button(hf, text="↻ Atualizar", command=self._refresh_dash).pack(side='right', padx=10, pady=6)
+        ttk.Button(hf, text="💾 Backup", command=self._backup_manual).pack(side='right', padx=(10,0), pady=6)
 
         # ── Filtros ───────────────────────────────────────────────────────────
         ff = tk.LabelFrame(t, text=" Filtros ", bg=STYLE_BG, font=('Arial',9,'bold'))
@@ -2339,6 +2361,21 @@ class App(tk.Tk):
             c.execute("UPDATE orcamentos SET status=? WHERE id=?", (status, oid))
         self._refresh_list()
         self._refresh_dash()
+
+    def _backup_manual(self):
+        from tkinter import filedialog
+        path = backup_db()
+        if path:
+            dest = filedialog.askdirectory(
+                title="Copiar backup para...", initialdir=str(BACKUP_DIR))
+            if dest:
+                import shutil
+                shutil.copy2(path, os.path.join(dest, os.path.basename(path)))
+                messagebox.showinfo("Backup", f"Backup salvo em:\n{dest}")
+            else:
+                messagebox.showinfo("Backup", f"Backup automatico salvo em:\n{path}")
+        else:
+            messagebox.showerror("Backup", "Erro ao gerar backup.")
 
     def _dash_limpar_filtros(self):
         self.dv_cliente.set('Todos')
