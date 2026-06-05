@@ -1160,8 +1160,9 @@ class App(tk.Tk):
         self.fv_status.set('Pendente')
         self._suggest_numero()        # sugere próximo número disponível
         self.nb.select(1)
+        novo_num = self.fv_num.get()
         messagebox.showinfo("Duplicar",
-            "Orcamento carregado como copia.\nAlteree salve para criar um novo numero.")
+            f"Orc. copiado como N°{novo_num}. Edite e salve para criar.")
 
     def _delete_budget(self):
         oid = self._selected_id()
