@@ -1316,28 +1316,35 @@ class App(tk.Tk):
         bf.pack(fill='x', padx=12, pady=(4,10))
 
         def _confirmar():
+            btn_confirmar.config(state='disabled')
             val = _brl_parse(sv_valor.get())
             if val <= 0:
                 messagebox.showerror("Erro", "Valor deve ser maior que zero.", parent=dlg)
+                btn_confirmar.config(state='normal')
                 return
             dt = sv_data.get().strip()
             if not dt:
                 messagebox.showerror("Erro", "Informe a data.", parent=dlg)
+                btn_confirmar.config(state='normal')
                 return
-            with get_db() as c:
-                c.execute("""INSERT INTO pagamentos
-                             (orcamento_id, data_pagamento, forma_pagamento, valor, obs)
-                             VALUES (?,?,?,?,?)""",
-                          (oid, dt, sv_forma.get(), val, sv_obs.get().strip()))
-                novo_recebido = valor_recebido + val
-                novo_status   = 'Recebido' if novo_recebido >= total_geral else orc['status']
-                c.execute("""UPDATE orcamentos SET valor_recebido=?, status=? WHERE id=?""",
-                          (novo_recebido, novo_status, oid))
-            dlg.destroy()
-            self._refresh_list()
-            self._refresh_dash()
-            messagebox.showinfo("Baixa registrada",
-                f"Pagamento de {fmt_brl(val)} registrado com sucesso!")
+            try:
+                with get_db() as c:
+                    c.execute("""INSERT INTO pagamentos
+                                 (orcamento_id, data_pagamento, forma_pagamento, valor, obs)
+                                 VALUES (?,?,?,?,?)""",
+                              (oid, dt, sv_forma.get(), val, sv_obs.get().strip()))
+                    novo_recebido = valor_recebido + val
+                    novo_status   = 'Recebido' if novo_recebido >= total_geral else orc['status']
+                    c.execute("""UPDATE orcamentos SET valor_recebido=?, status=? WHERE id=?""",
+                              (novo_recebido, novo_status, oid))
+                dlg.destroy()
+                self._refresh_list()
+                self._refresh_dash()
+                messagebox.showinfo("Baixa registrada",
+                    f"Pagamento de {fmt_brl(val)} registrado com sucesso!")
+            finally:
+                try: btn_confirmar.config(state='normal')
+                except Exception: pass
 
         tk.Button(bf, text="Confirmar Baixa", font=('Arial',9,'bold'),
                   bg='#1b5e20', fg='white', relief='flat', padx=10, pady=5,
@@ -1778,6 +1785,10 @@ class App(tk.Tk):
         data = self.fv_data.get().strip()
         if not nome: messagebox.showerror("Erro","Selecione um cliente."); return None
         if not data: messagebox.showerror("Erro","Informe a data.");       return None
+        try:
+            datetime.strptime(data, '%d/%m/%Y')
+        except ValueError:
+            messagebox.showerror("Erro","Data invalida. Use o formato DD/MM/YYYY."); return None
 
         with get_db() as c:
             cl = c.execute("SELECT id FROM clientes WHERE nome=?", (nome,)).fetchone()
